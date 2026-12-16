@@ -57,6 +57,7 @@ function uploadBufferToCloudinaryRaw(buffer, { folder = 'legislador-projects' } 
       {
         folder: cloudinaryDocumentsFolder(folder),
         resource_type: 'raw',
+        format: 'pdf',
       },
       (err, result) => {
         if (err) {

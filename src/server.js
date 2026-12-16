@@ -1,6 +1,7 @@
 import 'dotenv/config'
 import { app } from './app.js'
 import { pingDb } from './config/db.js'
+import { ensureNewsAttachmentsTable } from './models/news.model.js'
 
 const port = Number(process.env.PORT || 4000)
 async function bootstrap() {
@@ -11,6 +12,13 @@ async function bootstrap() {
     const reason = err?.code ? `${err.code}: ${err.message}` : err?.message || String(err)
     console.error(`No se pudo conectar a MySQL al iniciar -> ${reason}`)
     process.exit(1)
+  }
+
+  try {
+    await ensureNewsAttachmentsTable()
+    console.log('Esquema news_attachments: OK')
+  } catch (err) {
+    console.error('No se pudo asegurar la tabla news_attachments:', err?.message || err)
   }
 
   const server = app.listen(port, () => {

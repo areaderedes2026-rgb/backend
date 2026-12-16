@@ -257,8 +257,36 @@ export async function insertGalleryImages(newsId, urls) {
   }
 }
 
+let newsAttachmentsTableReady = null
+
+export async function ensureNewsAttachmentsTable() {
+  if (!newsAttachmentsTableReady) {
+    newsAttachmentsTableReady = pool
+      .query(
+        `CREATE TABLE IF NOT EXISTS news_attachments (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          news_id INT UNSIGNED NOT NULL,
+          label VARCHAR(180) NOT NULL DEFAULT '',
+          url VARCHAR(2048) NOT NULL,
+          sort_order INT UNSIGNED NOT NULL DEFAULT 0,
+          created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          PRIMARY KEY (id),
+          KEY news_attachments_news_idx (news_id),
+          CONSTRAINT news_attachments_news_fk FOREIGN KEY (news_id) REFERENCES news (id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      )
+      .then(() => true)
+      .catch((err) => {
+        newsAttachmentsTableReady = null
+        throw err
+      })
+  }
+  await newsAttachmentsTableReady
+}
+
 export async function findAttachmentsByNewsId(newsId) {
   try {
+    await ensureNewsAttachmentsTable()
     const [rows] = await pool.query(
       `SELECT id, label, url, sort_order
        FROM news_attachments
@@ -273,7 +301,7 @@ export async function findAttachmentsByNewsId(newsId) {
     }))
   } catch (err) {
     if (err?.code === 'ER_NO_SUCH_TABLE') {
-      console.error('[news] Falta ejecutar backend/database/script/52_news_attachments.sql')
+      console.error('[news] No se pudo crear/leer news_attachments:', err.message)
       return []
     }
     throw err
@@ -281,10 +309,12 @@ export async function findAttachmentsByNewsId(newsId) {
 }
 
 export async function deleteAttachmentsByNewsId(newsId) {
+  await ensureNewsAttachmentsTable()
   await pool.query('DELETE FROM news_attachments WHERE news_id = ?', [newsId])
 }
 
 export async function insertNewsAttachments(newsId, items) {
+  await ensureNewsAttachmentsTable()
   if (!items?.length) return
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i]

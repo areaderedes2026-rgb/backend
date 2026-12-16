@@ -66,22 +66,12 @@ async function mapNewsWithMedia(row) {
 }
 
 async function persistNewsAttachments(newsId, nextItems) {
-  try {
-    const prev = await findAttachmentsByNewsId(newsId)
-    const nextUrls = new Set(nextItems.map((item) => item.url))
-    const removed = prev.map((item) => item.url).filter((u) => u && !nextUrls.has(u))
-    await deleteManagedFilesByUrls(removed)
-    await deleteAttachmentsByNewsId(newsId)
-    await insertNewsAttachments(newsId, nextItems)
-  } catch (err) {
-    if (err?.code === 'ER_NO_SUCH_TABLE') {
-      throw new AppError(
-        'Falta ejecutar el script 52_news_attachments.sql en la base de datos.',
-        500,
-      )
-    }
-    throw err
-  }
+  const prev = await findAttachmentsByNewsId(newsId)
+  const nextUrls = new Set(nextItems.map((item) => item.url))
+  const removed = prev.map((item) => item.url).filter((u) => u && !nextUrls.has(u))
+  await deleteManagedFilesByUrls(removed)
+  await deleteAttachmentsByNewsId(newsId)
+  await insertNewsAttachments(newsId, nextItems)
 }
 
 async function resolveCategoryIdOrDefault(payload) {
