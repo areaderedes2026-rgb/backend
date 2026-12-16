@@ -31,7 +31,7 @@ function sanitizeNewsOverlay(raw) {
   const src = raw && typeof raw === 'object' ? raw : {}
   return {
     enabled: cleanBool(src.enabled, true),
-    count: Math.min(5, Math.max(1, Math.round(cleanNumber(src.count, 5)))),
+    count: Math.min(8, Math.max(1, Math.round(cleanNumber(src.count, 6)))),
     autoplayEnabled: cleanBool(src.autoplayEnabled, true),
     autoplaySeconds: Math.min(30, Math.max(4, Math.round(cleanNumber(src.autoplaySeconds, 7)))),
   }
