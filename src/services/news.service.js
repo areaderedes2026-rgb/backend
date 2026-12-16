@@ -9,6 +9,9 @@ import {
   findGalleryUrlsByNewsId,
   deleteGalleryByNewsId,
   insertGalleryImages,
+  findAttachmentsByNewsId,
+  deleteAttachmentsByNewsId,
+  insertNewsAttachments,
   ensureNewsStats,
   recordNewsView,
   recordNewsShare,
@@ -28,6 +31,58 @@ import {
 } from '../utils/fileStorage.js'
 
 const MAX_GALLERY = 20
+const MAX_ATTACHMENTS = 3
+
+function cleanUrl(value, maxLen = 2048) {
+  const out = String(value || '').trim().slice(0, maxLen)
+  if (!out) return ''
+  if (out.startsWith('http://') || out.startsWith('https://')) return out
+  return ''
+}
+
+function normalizeAttachments(input) {
+  if (!Array.isArray(input)) return []
+  const seen = new Set()
+  const out = []
+  for (const item of input) {
+    const url = cleanUrl(item?.url)
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    const label = String(item?.label || '').trim().slice(0, 180)
+    out.push({
+      label: label || 'Documento',
+      url,
+    })
+    if (out.length >= MAX_ATTACHMENTS) break
+  }
+  return out
+}
+
+async function mapNewsWithMedia(row) {
+  if (!row) return null
+  const gallery = await findGalleryUrlsByNewsId(row.id)
+  const attachments = await findAttachmentsByNewsId(row.id)
+  return mapNewsRow(row, gallery, attachments)
+}
+
+async function persistNewsAttachments(newsId, nextItems) {
+  try {
+    const prev = await findAttachmentsByNewsId(newsId)
+    const nextUrls = new Set(nextItems.map((item) => item.url))
+    const removed = prev.map((item) => item.url).filter((u) => u && !nextUrls.has(u))
+    await deleteManagedFilesByUrls(removed)
+    await deleteAttachmentsByNewsId(newsId)
+    await insertNewsAttachments(newsId, nextItems)
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') {
+      throw new AppError(
+        'Falta ejecutar el script 52_news_attachments.sql en la base de datos.',
+        500,
+      )
+    }
+    throw err
+  }
+}
 
 async function resolveCategoryIdOrDefault(payload) {
   if (payload.categoryId != null && payload.categoryId !== '') {
@@ -66,8 +121,7 @@ export async function getAllNewsMapped() {
 export async function getOneNews(idOrSlug) {
   const row = await findNewsByIdOrSlug(idOrSlug)
   if (!row) return null
-  const gallery = await findGalleryUrlsByNewsId(row.id)
-  return mapNewsRow(row, gallery)
+  return mapNewsWithMedia(row)
 }
 
 async function ensureUniqueSlug(base, excludeId = null) {
@@ -117,10 +171,13 @@ export async function createNewsRecord(payload, createdBy) {
   if (gallery.length) {
     await insertGalleryImages(row.id, gallery)
   }
+  const attachments = normalizeAttachments(payload.attachments)
+  if (attachments.length) {
+    await persistNewsAttachments(row.id, attachments)
+  }
   await ensureNewsStats(row.id)
 
-  const galleryRows = await findGalleryUrlsByNewsId(row.id)
-  return mapNewsRow(row, galleryRows)
+  return mapNewsWithMedia(row)
 }
 
 export async function updateNewsRecord(id, payload, updatedBy) {
@@ -174,8 +231,11 @@ export async function updateNewsRecord(id, payload, updatedBy) {
     await insertGalleryImages(Number(id), next)
   }
 
-  const galleryRows = await findGalleryUrlsByNewsId(Number(id))
-  return mapNewsRow(row, galleryRows)
+  if (payload.attachments !== undefined) {
+    await persistNewsAttachments(Number(id), normalizeAttachments(payload.attachments))
+  }
+
+  return mapNewsWithMedia(row)
 }
 
 export async function recordNewsInteraction(idOrSlug, type, channel = null) {
@@ -186,9 +246,8 @@ export async function recordNewsInteraction(idOrSlug, type, channel = null) {
   } else if (type === 'share' && channel) {
     await recordNewsShare(row.id, channel)
   }
-  const gallery = await findGalleryUrlsByNewsId(row.id)
   const fresh = await findNewsById(row.id)
-  return mapNewsRow(fresh, gallery)
+  return mapNewsWithMedia(fresh)
 }
 
 export async function getNewsStatsDashboard() {
@@ -196,7 +255,7 @@ export async function getNewsStatsDashboard() {
 }
 
 /**
- * Elimina la noticia en BD (CASCADE sobre `news_images`) y luego intenta
+ * Elimina la noticia en BD (CASCADE sobre `news_images` y `news_attachments`) y luego intenta
  * borrar en Cloudinary las URLs gestionadas. Si falla el borrado remoto,
  * la noticia ya no existe en BD; se registra el error para diagnóstico.
  */
@@ -206,10 +265,14 @@ export async function removeNews(id) {
   if (!row) return false
 
   const gallery = await findGalleryUrlsByNewsId(nid)
+  const attachments = await findAttachmentsByNewsId(nid)
   const urls = new Set()
   if (row.image_url) urls.add(row.image_url)
   for (const u of gallery) {
     if (u) urls.add(u)
+  }
+  for (const item of attachments) {
+    if (item?.url) urls.add(item.url)
   }
 
   const ok = await deleteNews(nid)

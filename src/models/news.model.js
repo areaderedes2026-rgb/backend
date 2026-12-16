@@ -257,6 +257,46 @@ export async function insertGalleryImages(newsId, urls) {
   }
 }
 
+export async function findAttachmentsByNewsId(newsId) {
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, label, url, sort_order
+       FROM news_attachments
+       WHERE news_id = ?
+       ORDER BY sort_order ASC, id ASC`,
+      [newsId],
+    )
+    return rows.map((r) => ({
+      id: String(r.id),
+      label: r.label || '',
+      url: r.url || '',
+    }))
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') {
+      console.error('[news] Falta ejecutar backend/database/script/52_news_attachments.sql')
+      return []
+    }
+    throw err
+  }
+}
+
+export async function deleteAttachmentsByNewsId(newsId) {
+  await pool.query('DELETE FROM news_attachments WHERE news_id = ?', [newsId])
+}
+
+export async function insertNewsAttachments(newsId, items) {
+  if (!items?.length) return
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
+    const url = String(item?.url || '').trim()
+    if (!url) continue
+    await pool.query(
+      `INSERT INTO news_attachments (news_id, label, url, sort_order) VALUES (?, ?, ?, ?)`,
+      [newsId, String(item?.label || '').trim(), url, i],
+    )
+  }
+}
+
 export async function slugExists(slug, excludeId = null) {
   if (excludeId == null) {
     const [rows] = await pool.query(

@@ -31,12 +31,18 @@ export const postImportNewsImageFromUrl = asyncHandler(async (req, res) => {
   res.status(201).json({ ok: true, url })
 })
 
+function parsePdfFolder(value) {
+  return String(value || '').trim() === 'news-attachments'
+    ? 'news-attachments'
+    : 'legislador-projects'
+}
+
 export const postUploadPdf = asyncHandler(async (req, res) => {
   const file = req.file
   if (!file?.buffer) {
     res.status(400).json({ ok: false, error: 'No se recibió ningún archivo PDF.' })
     return
   }
-  const url = await uploadPdfBuffer(file.buffer)
+  const url = await uploadPdfBuffer(file.buffer, { folder: parsePdfFolder(req.body?.folder) })
   res.status(201).json({ ok: true, url })
 })
