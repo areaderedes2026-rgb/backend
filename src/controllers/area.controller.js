@@ -21,7 +21,7 @@ export const getArea = asyncHandler(async (req, res) => {
 export const listAreasAdmin = asyncHandler(async (req, res) => {
   const items = await getAreasAdminList()
   res.status(200).json({ ok: true, items })
-})
+}) 
 
 export const postArea = asyncHandler(async (req, res) => {
   const area = await createAreaRecord(req.body || {})
