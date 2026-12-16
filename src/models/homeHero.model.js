@@ -11,14 +11,32 @@ function parseJsonSafe(value, fallback) {
   }
 }
 
+function unpackSlidesJson(value) {
+  const parsed = parseJsonSafe(value, [])
+  if (Array.isArray(parsed)) {
+    return { slides: parsed, newsOverlay: null, highlights: null }
+  }
+  if (parsed && typeof parsed === 'object') {
+    return {
+      slides: Array.isArray(parsed.slides) ? parsed.slides : [],
+      newsOverlay: parsed.newsOverlay && typeof parsed.newsOverlay === 'object' ? parsed.newsOverlay : null,
+      highlights: parsed.highlights && typeof parsed.highlights === 'object' ? parsed.highlights : null,
+    }
+  }
+  return { slides: [], newsOverlay: null, highlights: null }
+}
+
 function mapHomeHeroRow(row) {
   if (!row) return null
+  const packed = unpackSlidesJson(row.slides_json)
   return {
     displayMode: row.display_mode === 'carousel' ? 'carousel' : 'single',
     activeSlideId: row.active_slide_id || '',
     autoplayEnabled: row.autoplay_enabled !== 0,
     autoplaySeconds: Number(row.autoplay_seconds) || 6,
-    slides: parseJsonSafe(row.slides_json, []),
+    newsOverlay: packed.newsOverlay,
+    highlights: packed.highlights,
+    slides: packed.slides,
     updatedAt: row.updated_at,
   }
 }
@@ -50,7 +68,12 @@ export async function upsertHomeHeroContentRow(payload) {
       payload.activeSlideId,
       payload.autoplayEnabled ? 1 : 0,
       payload.autoplaySeconds,
-      JSON.stringify(payload.slides),
+      JSON.stringify({
+        version: 2,
+        slides: payload.slides,
+        newsOverlay: payload.newsOverlay || null,
+        highlights: payload.highlights || null,
+      }),
     ],
   )
   return getHomeHeroContentRow()

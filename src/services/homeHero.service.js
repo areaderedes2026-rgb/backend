@@ -3,6 +3,7 @@ import { assertOptimisticLock } from '../utils/concurrency.js'
 
 const TEXT_ALIGNS = new Set(['left', 'center', 'right'])
 const DISPLAY_MODES = new Set(['single', 'carousel'])
+const HIGHLIGHT_ICONS = new Set(['tourism', 'gastronomy', 'lodging', 'church', 'map', 'news'])
 
 function cleanText(value, maxLen = 0) {
   const out = String(value || '').trim()
@@ -24,6 +25,43 @@ function cleanBool(value, fallback = true) {
 
 function cleanAlign(value, fallback = 'left') {
   return TEXT_ALIGNS.has(value) ? value : fallback
+}
+
+function sanitizeNewsOverlay(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  return {
+    enabled: cleanBool(src.enabled, true),
+    count: Math.min(5, Math.max(1, Math.round(cleanNumber(src.count, 5)))),
+    autoplayEnabled: cleanBool(src.autoplayEnabled, true),
+    autoplaySeconds: Math.min(30, Math.max(4, Math.round(cleanNumber(src.autoplaySeconds, 7)))),
+  }
+}
+
+function sanitizeHighlightItem(raw, index) {
+  const title = cleanText(raw?.title, 80)
+  const href = cleanText(raw?.href, 2048)
+  if (!title || !href) return null
+  const iconRaw = cleanText(raw?.icon, 40)
+  return {
+    id: cleanText(raw?.id, 80) || `acceso-${index + 1}`,
+    title,
+    href,
+    imageUrl: cleanText(raw?.imageUrl, 2048),
+    icon: HIGHLIGHT_ICONS.has(iconRaw) ? iconRaw : 'tourism',
+  }
+}
+
+function sanitizeHighlights(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  const items = Array.isArray(src.items)
+    ? src.items.map((item, idx) => sanitizeHighlightItem(item, idx)).filter(Boolean).slice(0, 4)
+    : []
+  return {
+    enabled: cleanBool(src.enabled, true),
+    eyebrow: cleanText(src.eyebrow, 120),
+    title: cleanText(src.title, 180),
+    items,
+  }
 }
 
 function sanitizeSlide(raw, index) {
@@ -81,6 +119,8 @@ function sanitizePayload(payload) {
     activeSlideId: activeExists ? activeSlideId : slides[0]?.id || '',
     autoplayEnabled: cleanBool(payload?.autoplayEnabled, true),
     autoplaySeconds: Math.min(30, Math.max(3, Math.round(cleanNumber(payload?.autoplaySeconds, 6)))),
+    newsOverlay: sanitizeNewsOverlay(payload?.newsOverlay),
+    highlights: sanitizeHighlights(payload?.highlights),
     slides,
   }
 }
