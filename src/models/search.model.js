@@ -92,6 +92,22 @@ export async function searchPublicDatabase(raw) {
     lodgingRows = []
   }
 
+  let municipalServiceRows = []
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, slug, title, category, summary
+       FROM municipal_services
+       WHERE is_active = 1
+         AND (title LIKE ? OR summary LIKE ? OR category LIKE ? OR description LIKE ?)
+       ORDER BY sort_order ASC, title ASC
+       LIMIT ?`,
+      [like, like, like, like, lim],
+    )
+    municipalServiceRows = rows
+  } catch {
+    municipalServiceRows = []
+  }
+
   return {
     newsRows,
     eventRows,
@@ -101,5 +117,6 @@ export async function searchPublicDatabase(raw) {
     tourismRows,
     gastronomyRows,
     lodgingRows,
+    municipalServiceRows,
   }
 }

@@ -90,6 +90,7 @@ export async function runGlobalSearch(normalized) {
     tourismRows,
     gastronomyRows = [],
     lodgingRows = [],
+    municipalServiceRows = [],
   } = await searchPublicDatabase(normalized)
   const normalizedQuery = normalizeText(normalized)
 
@@ -99,6 +100,17 @@ export async function runGlobalSearch(normalized) {
     if (!item?.path) return
     if (byPath.has(item.path)) return
     byPath.set(item.path, item)
+  }
+
+  for (const r of municipalServiceRows) {
+    const slug = String(r.slug || r.id || '')
+    add({
+      kind: 'service',
+      id: slug,
+      title: String(r.title || ''),
+      subtitle: excerpt([r.category, r.summary].filter(Boolean).join(' · '), 140),
+      path: `/services?q=${encodeURIComponent(String(r.title || ''))}`,
+    })
   }
 
   for (const r of newsRows) {

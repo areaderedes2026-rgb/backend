@@ -5,6 +5,7 @@ import {
   createNews,
   updateNews,
   deleteNews,
+  clearOtherFeatured,
   slugExists,
   findGalleryUrlsByNewsId,
   deleteGalleryByNewsId,
@@ -16,12 +17,21 @@ import {
   recordNewsView,
   recordNewsShare,
   getNewsStatsOverview,
+  listNewsForTaxonomy,
+  setNewsCategoryId,
 } from '../models/news.model.js'
 import {
   findCategoryById,
   findCategoryBySlug,
+  findCategoryByName,
+  createCategoryRow,
 } from '../models/category.model.js'
 import { mapNewsRow } from '../utils/mapNews.js'
+import {
+  HOME_NEWS_CATEGORY_NAMES,
+  categoryNeedsGuess,
+  guessNewsCategory,
+} from '../utils/newsCategoryGuess.js'
 import { slugify } from '../utils/slugify.js'
 import { AppError } from '../utils/AppError.js'
 import { assertOptimisticLock } from '../utils/concurrency.js'
@@ -32,6 +42,11 @@ import {
 
 const MAX_GALLERY = 20
 const MAX_ATTACHMENTS = 3
+
+function asBool(value) {
+  if (value === true || value === 1 || value === '1' || value === 'true') return true
+  return false
+}
 
 function cleanUrl(value, maxLen = 2048) {
   const out = String(value || '').trim().slice(0, maxLen)
@@ -154,6 +169,7 @@ export async function createNewsRecord(payload, createdBy) {
     publishedAt,
     categoryId,
     imageUrl: payload.imageUrl ?? null,
+    isFeatured: asBool(payload.featured ?? payload.isFeatured),
     createdBy,
   })
 
@@ -209,8 +225,14 @@ export async function updateNewsRecord(id, payload, updatedBy) {
     }
     data.slug = s || existing.slug
   }
+  if (payload.featured !== undefined || payload.isFeatured !== undefined) {
+    data.isFeatured = asBool(payload.featured ?? payload.isFeatured) ? 1 : 0
+  }
 
   const row = await updateNews(Number(id), data, updatedBy ?? null)
+  if (data.isFeatured === 1 && row) {
+    await clearOtherFeatured(row.id)
+  }
 
   if (payload.galleryUrls !== undefined) {
     const prev = await findGalleryUrlsByNewsId(Number(id))
@@ -276,4 +298,32 @@ export async function removeNews(id) {
     }
   }
   return true
+}
+
+export async function ensureHomeNewsCategories() {
+  const byName = new Map()
+  for (const name of HOME_NEWS_CATEGORY_NAMES) {
+    let row = await findCategoryByName(name)
+    if (!row) {
+      row = await createCategoryRow({
+        name,
+        slug: slugify(name),
+        sortOrder: (HOME_NEWS_CATEGORY_NAMES.indexOf(name) + 1) * 10,
+      })
+    }
+    byName.set(name, row)
+  }
+
+  const news = await listNewsForTaxonomy()
+  const assigned = []
+  for (const item of news) {
+    if (!categoryNeedsGuess(item.category_name, item.category_slug)) continue
+    const guess = guessNewsCategory(item.title, item.summary, item.body || '')
+    if (!guess) continue
+    const cat = byName.get(guess)
+    if (!cat) continue
+    await setNewsCategoryId(item.id, cat.id)
+    assigned.push({ id: item.id, title: item.title, category: guess })
+  }
+  return assigned
 }

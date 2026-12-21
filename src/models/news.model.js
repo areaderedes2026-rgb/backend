@@ -1,7 +1,7 @@
 import { pool } from '../config/db.js'
 
 const SELECT_JOIN = `n.id, n.slug, n.title, n.summary, n.body, n.published_at, n.category_id,
-  n.image_url, n.created_by, n.updated_by, n.created_at, n.updated_at,
+  n.image_url, n.is_featured, n.created_by, n.updated_by, n.created_at, n.updated_at,
   c.name AS category_name, c.slug AS category_slug,
   creator.username AS creator_username, creator.full_name AS creator_full_name,
   editor.username AS editor_username, editor.full_name AS editor_full_name,
@@ -94,11 +94,13 @@ export async function createNews({
   publishedAt,
   categoryId,
   imageUrl,
+  isFeatured = false,
   createdBy,
 }) {
+  const featured = isFeatured ? 1 : 0
   const [result] = await pool.query(
-    `INSERT INTO news (slug, title, summary, body, published_at, category_id, image_url, created_by, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO news (slug, title, summary, body, published_at, category_id, image_url, is_featured, created_by, updated_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       slug,
       title,
@@ -107,11 +109,31 @@ export async function createNews({
       publishedAt,
       categoryId ?? null,
       imageUrl ?? null,
+      featured,
       createdBy ?? null,
       createdBy ?? null,
     ],
   )
+  if (featured) {
+    await clearOtherFeatured(result.insertId)
+  }
   return findNewsById(result.insertId)
+}
+
+export async function clearOtherFeatured(keepId) {
+  await pool.query('UPDATE news SET is_featured = 0 WHERE id != ?', [keepId])
+}
+
+export async function ensureNewsFeaturedColumn() {
+  const [cols] = await pool.query(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'news' AND COLUMN_NAME = 'is_featured'`,
+  )
+  if (cols.length) return
+  await pool.query(
+    `ALTER TABLE news
+     ADD COLUMN is_featured TINYINT(1) NOT NULL DEFAULT 0 AFTER image_url`,
+  )
 }
 
 export async function ensureNewsStats(newsId) {
@@ -208,6 +230,7 @@ export async function updateNews(id, data, updatedBy = null) {
     publishedAt: 'published_at',
     categoryId: 'category_id',
     imageUrl: 'image_url',
+    isFeatured: 'is_featured',
   }
 
   for (const [key, col] of Object.entries(map)) {
@@ -325,6 +348,21 @@ export async function insertNewsAttachments(newsId, items) {
       [newsId, String(item?.label || '').trim(), url, i],
     )
   }
+}
+
+export async function listNewsForTaxonomy() {
+  const [rows] = await pool.query(
+    `SELECT n.id, n.title, n.summary, n.body, n.category_id,
+            c.name AS category_name, c.slug AS category_slug
+     FROM news n
+     LEFT JOIN categories c ON c.id = n.category_id
+     ORDER BY n.id ASC`,
+  )
+  return rows
+}
+
+export async function setNewsCategoryId(newsId, categoryId) {
+  await pool.query('UPDATE news SET category_id = ? WHERE id = ?', [categoryId, newsId])
 }
 
 export async function slugExists(slug, excludeId = null) {

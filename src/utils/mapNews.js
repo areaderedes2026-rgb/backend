@@ -22,6 +22,7 @@ export function mapNewsRow(row, galleryUrls = [], attachments = []) {
     categoryId:
       row.category_id != null ? String(row.category_id) : null,
     imageUrl: row.image_url ?? null,
+    featured: Boolean(Number(row.is_featured)),
     galleryUrls: Array.isArray(galleryUrls) ? galleryUrls : [],
     attachments: Array.isArray(attachments) ? attachments : [],
     createdAt: row.created_at

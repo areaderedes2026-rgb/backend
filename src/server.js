@@ -1,7 +1,8 @@
 import 'dotenv/config'
 import { app } from './app.js'
 import { pingDb } from './config/db.js'
-import { ensureNewsAttachmentsTable } from './models/news.model.js'
+import { ensureNewsAttachmentsTable, ensureNewsFeaturedColumn } from './models/news.model.js'
+import { ensureHomeNewsCategories } from './services/news.service.js'
 import { ensureHomeLiveTable } from './models/homeLive.model.js'
 import { ensureNeighborhoodsTable } from './models/neighborhoods.model.js'
 
@@ -21,6 +22,25 @@ async function bootstrap() {
     console.log('Esquema news_attachments: OK')
   } catch (err) {
     console.error('No se pudo asegurar la tabla news_attachments:', err?.message || err)
+  }
+
+  try {
+    await ensureNewsFeaturedColumn()
+    console.log('Esquema news.is_featured: OK')
+  } catch (err) {
+    console.error('No se pudo asegurar news.is_featured:', err?.message || err)
+  }
+
+  try {
+    const assigned = await ensureHomeNewsCategories()
+    if (assigned.length) {
+      console.log(`Categorías de noticias inferidas: ${assigned.length}`)
+      for (const item of assigned) {
+        console.log(`  #${item.id} «${item.title}» → ${item.category}`)
+      }
+    }
+  } catch (err) {
+    console.error('No se pudieron inferir categorías de noticias:', err?.message || err)
   }
 
   try {
