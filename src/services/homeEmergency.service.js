@@ -27,6 +27,7 @@ function sanitizeNumberItem(raw, index) {
   const label = cleanText(raw?.label, 120)
   const phone = cleanText(raw?.phone, 40)
   const description = cleanText(raw?.description, 180)
+  const icon = cleanText(raw?.icon, 40)
   const isActive = normalizeToggle(raw?.isActive, true)
   const sortOrder = Math.max(0, Math.round(cleanNumber(raw?.sortOrder, index * 10)))
 
@@ -37,8 +38,27 @@ function sanitizeNumberItem(raw, index) {
     label,
     phone,
     description,
+    icon,
     isActive,
     sortOrder,
+  }
+}
+
+function sanitizeWhatsapp(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  return {
+    eyebrow: cleanText(src.eyebrow, 80),
+    title: cleanText(src.title, 160),
+    body: cleanText(src.body, 500),
+    phone: cleanText(src.phone, 40),
+    message: cleanText(src.message, 400),
+    alertsEnabled: normalizeToggle(src.alertsEnabled, false),
+    alertsUrl: cleanText(src.alertsUrl, 2048),
+    alertsMessage: cleanText(src.alertsMessage, 400),
+    primaryLabel: cleanText(src.primaryLabel, 80),
+    alertsLabel: cleanText(src.alertsLabel, 80),
+    mockupNeighbor: cleanText(src.mockupNeighbor, 240),
+    mockupReply: cleanText(src.mockupReply, 240),
   }
 }
 
@@ -60,6 +80,7 @@ function sanitizePayload(payload) {
     showTitle: normalizeToggle(payload?.showTitle, true),
     showSubtitle: normalizeToggle(payload?.showSubtitle, true),
     numbers,
+    whatsapp: sanitizeWhatsapp(payload?.whatsapp),
   }
 }
 
