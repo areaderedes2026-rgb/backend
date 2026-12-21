@@ -3,6 +3,7 @@ import { app } from './app.js'
 import { pingDb } from './config/db.js'
 import { ensureNewsAttachmentsTable } from './models/news.model.js'
 import { ensureHomeLiveTable } from './models/homeLive.model.js'
+import { ensureNeighborhoodsTable } from './models/neighborhoods.model.js'
 
 const port = Number(process.env.PORT || 4000)
 async function bootstrap() {
@@ -27,6 +28,13 @@ async function bootstrap() {
     console.log('Esquema home_live_content: OK')
   } catch (err) {
     console.error('No se pudo asegurar la tabla home_live_content:', err?.message || err)
+  }
+
+  try {
+    await ensureNeighborhoodsTable()
+    console.log('Esquema home_neighborhoods_content: OK')
+  } catch (err) {
+    console.error('No se pudo asegurar la tabla home_neighborhoods_content:', err?.message || err)
   }
 
   const server = app.listen(port, () => {
