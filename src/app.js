@@ -8,6 +8,7 @@ import categoryRoutes from './routes/category.routes.js'
 import areaRoutes from './routes/area.routes.js'
 import historyRoutes from './routes/history.routes.js'
 import tourismPlaceRoutes from './routes/tourismPlace.routes.js'
+import tourismGuideRoutes from './routes/tourismGuide.routes.js'
 import citizenAttentionRoutes from './routes/citizenAttention.routes.js'
 import municipalServicesRoutes from './routes/municipalServices.routes.js'
 import homeHeroRoutes from './routes/homeHero.routes.js'
@@ -70,6 +71,7 @@ app.use('/api/categories', categoryRoutes)
 app.use('/api/areas', areaRoutes)
 app.use('/api/history', historyRoutes)
 app.use('/api/tourism-places', tourismPlaceRoutes)
+app.use('/api/tourism-guide', tourismGuideRoutes)
 app.use('/api/citizen-attention', citizenAttentionRoutes)
 app.use('/api/municipal-services', municipalServicesRoutes)
 app.use('/api/home-hero', homeHeroRoutes)

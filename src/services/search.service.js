@@ -255,7 +255,7 @@ export async function runGlobalSearch(normalized) {
       id: slug,
       title: String(r.name || ''),
       subtitle: excerpt(r.snippet, 120),
-      path: `/turismo/lugares/${encodeURIComponent(slug)}`,
+      path: `/turismo/atractivos/${encodeURIComponent(slug)}`,
     })
   }
 
@@ -281,7 +281,7 @@ export async function runGlobalSearch(normalized) {
             [venue.category, venue.location, venue.description].filter(Boolean).join(' · '),
             120,
           ),
-          path: `/catalogo-gastronomico#local-${encodeURIComponent(id)}`,
+          path: `/turismo/gastronomia#local-${encodeURIComponent(id)}`,
         })
       })
   }
@@ -308,7 +308,7 @@ export async function runGlobalSearch(normalized) {
             [venue.category, venue.location, venue.description].filter(Boolean).join(' · '),
             120,
           ),
-          path: `/catalogo-hospedajes#local-${encodeURIComponent(id)}`,
+          path: `/turismo/hospedajes#local-${encodeURIComponent(id)}`,
         })
       })
   }

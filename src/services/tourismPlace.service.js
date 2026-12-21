@@ -94,6 +94,13 @@ function sanitizePayload(payload, { forUpdate = false } = {}) {
     visitingHours: cleanString(payload?.visitingHours, 180),
     sortOrder: Number.isFinite(Number(payload?.sortOrder)) ? Math.max(Number(payload.sortOrder), 0) : 0,
     isActive: payload?.isActive !== false,
+    featured: payload?.featured === true,
+    lat: Number.isFinite(Number(payload?.lat)) ? Number(payload.lat) : null,
+    lng: Number.isFinite(Number(payload?.lng)) ? Number(payload.lng) : null,
+    mapPlaceSlug: cleanString(payload?.mapPlaceSlug, 160),
+    cost: cleanString(payload?.cost, 220),
+    accessibility: cleanMultiline(payload?.accessibility, 800),
+    tips: cleanMultiline(payload?.tips, 800),
   }
 }
 
