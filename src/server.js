@@ -12,6 +12,8 @@ import {
 import { HOME_NEWS_CATEGORY_NAMES } from './utils/newsCategoryGuess.js'
 import { ensureNewsStoryTables } from './models/newsStory.model.js'
 import { ensureWorksTables, seedDraftWorks } from './models/works.model.js'
+import { migrateApprovedNewsTaxonomy } from './services/newsTaxonomy.service.js'
+import { ensureMapPlacesTables, seedMapPlaces } from './models/mapPlaces.model.js'
 
 const port = Number(process.env.PORT || 4000)
 async function bootstrap() {
@@ -67,9 +69,12 @@ async function bootstrap() {
   try {
     await ensureCategoryTaxonomyColumns()
     await markKnownPrincipalCategories(HOME_NEWS_CATEGORY_NAMES)
-    console.log('Esquema categories.kind: OK')
+    const tax = await migrateApprovedNewsTaxonomy()
+    console.log(
+      `Taxonomía noticias migrada: ${tax.news} notas, ${tax.moved} recategorizadas, ${tax.tagged} con etiqueta`,
+    )
   } catch (err) {
-    console.error('No se pudo asegurar la taxonomía de categorías:', err?.message || err)
+    console.error('No se pudo migrar la taxonomía de noticias:', err?.message || err)
   }
 
   try {
@@ -85,6 +90,14 @@ async function bootstrap() {
     console.log('Esquema public_works: OK')
   } catch (err) {
     console.error('No se pudo asegurar public_works:', err?.message || err)
+  }
+
+  try {
+    await ensureMapPlacesTables()
+    await seedMapPlaces()
+    console.log('Esquema map_places: OK')
+  } catch (err) {
+    console.error('No se pudo asegurar map_places:', err?.message || err)
   }
 
   const server = app.listen(port, () => {

@@ -1,7 +1,7 @@
 /**
  * Convierte fila MySQL (snake_case) al formato esperado por el frontend (camelCase).
  */
-export function mapNewsRow(row, galleryUrls = [], attachments = []) {
+export function mapNewsRow(row, galleryUrls = [], attachments = [], tags = []) {
   if (!row) return null
   const facebook = Number(row.share_facebook_count || 0)
   const whatsapp = Number(row.share_whatsapp_count || 0)
@@ -21,6 +21,7 @@ export function mapNewsRow(row, galleryUrls = [], attachments = []) {
     category: row.category_name ?? 'General',
     categoryId:
       row.category_id != null ? String(row.category_id) : null,
+    tags: Array.isArray(tags) ? tags : [],
     imageUrl: row.image_url ?? null,
     featured: Boolean(Number(row.is_featured)),
     galleryUrls: Array.isArray(galleryUrls) ? galleryUrls : [],

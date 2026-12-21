@@ -27,6 +27,7 @@ import {
   createCategoryRow,
 } from '../models/category.model.js'
 import { mapNewsRow } from '../utils/mapNews.js'
+import { findTagsByNewsIds } from '../models/newsTag.model.js'
 import {
   HOME_NEWS_CATEGORY_NAMES,
   categoryNeedsGuess,
@@ -77,7 +78,8 @@ async function mapNewsWithMedia(row) {
   if (!row) return null
   const gallery = await findGalleryUrlsByNewsId(row.id)
   const attachments = await findAttachmentsByNewsId(row.id)
-  return mapNewsRow(row, gallery, attachments)
+  const tagMap = await findTagsByNewsIds([row.id])
+  return mapNewsRow(row, gallery, attachments, tagMap.get(Number(row.id)) || [])
 }
 
 async function persistNewsAttachments(newsId, nextItems) {
@@ -120,7 +122,8 @@ function normalizeGalleryUrls(input) {
 
 export async function getAllNewsMapped() {
   const rows = await findAllNews()
-  return rows.map((row) => mapNewsRow(row, []))
+  const tagMap = await findTagsByNewsIds(rows.map((row) => row.id))
+  return rows.map((row) => mapNewsRow(row, [], [], tagMap.get(Number(row.id)) || []))
 }
 
 export async function getOneNews(idOrSlug) {

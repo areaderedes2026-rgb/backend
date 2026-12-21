@@ -26,6 +26,7 @@ import fdcRoutes from './routes/fdc.routes.js'
 import eventRoutes from './routes/event.routes.js'
 import searchRoutes from './routes/search.routes.js'
 import worksRoutes from './routes/works.routes.js'
+import mapPlacesRoutes from './routes/mapPlaces.routes.js'
 import sitePageBannerRoutes from './routes/sitePageBanner.routes.js'
 import { pingDb } from './config/db.js'
 import { corsOriginOption } from './config/cors.js'
@@ -87,6 +88,7 @@ app.use('/api/events', eventRoutes)
 app.use('/api/news', newsRoutes)
 app.use('/api/search', searchRoutes)
 app.use('/api/works', worksRoutes)
+app.use('/api/map', mapPlacesRoutes)
 
 app.use(notFoundHandler)
 app.use(errorHandler)

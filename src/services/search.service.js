@@ -92,6 +92,7 @@ export async function runGlobalSearch(normalized) {
     lodgingRows = [],
     municipalServiceRows = [],
     workRows = [],
+    placeRows = [],
   } = await searchPublicDatabase(normalized)
   const normalizedQuery = normalizeText(normalized)
 
@@ -121,6 +122,16 @@ export async function runGlobalSearch(normalized) {
       title: String(r.title || ''),
       subtitle: excerpt(r.snippet, 140),
       path: `/news/${r.id}`,
+    })
+  }
+
+  for (const r of placeRows) {
+    add({
+      kind: 'place',
+      id: String(r.slug),
+      title: String(r.name || ''),
+      subtitle: excerpt([r.address, r.category_slug].filter(Boolean).join(' · '), 140),
+      path: `/mapa?lugar=${encodeURIComponent(r.slug)}`,
     })
   }
 

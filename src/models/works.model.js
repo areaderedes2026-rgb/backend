@@ -115,11 +115,17 @@ export async function seedDraftWorks() {
     const [existing] = await pool.query(`SELECT id FROM public_works WHERE slug = ? LIMIT 1`, [
       item.slug,
     ])
-    if (existing.length) continue
+    if (existing.length) {
+      await pool.query(
+        `UPDATE public_works SET is_visible = 1, is_featured = 1 WHERE slug = ?`,
+        [item.slug],
+      )
+      continue
+    }
     const [result] = await pool.query(
       `INSERT INTO public_works
         (title, slug, description, status, progress, area_name, work_type, location_label, is_featured, is_visible)
-       VALUES (?, ?, ?, ?, NULL, 'Secretaría de Obras y Servicios Públicos', ?, ?, ?, 0)`,
+       VALUES (?, ?, ?, ?, NULL, 'Secretaría de Obras y Servicios Públicos', ?, ?, ?, 1)`,
       [item.title, item.slug, item.description, item.status, item.workType, item.locationLabel, item.isFeatured],
     )
     for (const hood of item.neighborhoodIds) {
