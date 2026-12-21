@@ -9,12 +9,39 @@ import {
   postNewsInteraction,
   getNewsStats,
 } from '../controllers/news.controller.js'
+import {
+  deleteStoryGroup,
+  listAdminStories,
+  listPublicStories,
+  postStoryGroup,
+  putStoryGroup,
+  putStoryOrder,
+} from '../controllers/newsStory.controller.js'
 import { authenticate, requireStaff } from '../middlewares/auth.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
 
 const router = Router()
 
 router.get('/', listNews)
+
+router.get('/stories', listPublicStories)
+router.get('/story-groups', authenticate, requireStaff, listAdminStories)
+router.post('/story-groups', authenticate, requireStaff, postStoryGroup)
+router.put('/story-groups/reorder', authenticate, requireStaff, putStoryOrder)
+router.put(
+  '/story-groups/:id',
+  authenticate,
+  requireStaff,
+  [param('id').isInt({ min: 1 }), validate],
+  putStoryGroup,
+)
+router.delete(
+  '/story-groups/:id',
+  authenticate,
+  requireStaff,
+  [param('id').isInt({ min: 1 }), validate],
+  deleteStoryGroup,
+)
 
 router.get('/stats/overview', authenticate, requireStaff, getNewsStats)
 

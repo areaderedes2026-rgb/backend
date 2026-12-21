@@ -59,10 +59,20 @@ export async function createCategoryRecord(payload) {
     order = max + 10
   }
 
+  const kind = payload.kind === 'principal' ? 'principal' : 'tag'
+  const showOnHome = Boolean(payload.showOnHome)
+  const homeOrder =
+    payload.homeOrder != null && Number.isFinite(Number(payload.homeOrder))
+      ? Number(payload.homeOrder)
+      : 0
+
   const row = await createCategoryRow({
     name,
     slug,
     sortOrder: order,
+    kind,
+    showOnHome: kind === 'principal' ? showOnHome : false,
+    homeOrder,
   })
   return mapCategoryRow(row)
 }
@@ -94,6 +104,16 @@ export async function updateCategoryRecord(id, payload) {
   if (payload.sortOrder !== undefined) {
     const n = Number(payload.sortOrder)
     if (Number.isFinite(n)) data.sortOrder = Math.max(0, n)
+  }
+  if (payload.kind !== undefined) {
+    data.kind = payload.kind === 'principal' ? 'principal' : 'tag'
+  }
+  if (payload.showOnHome !== undefined) {
+    data.showOnHome = Boolean(payload.showOnHome)
+  }
+  if (payload.homeOrder !== undefined) {
+    const n = Number(payload.homeOrder)
+    if (Number.isFinite(n)) data.homeOrder = Math.max(0, n)
   }
 
   const row = await updateCategoryRow(Number(id), data)

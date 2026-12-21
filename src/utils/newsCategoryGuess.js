@@ -11,6 +11,8 @@ export const HOME_NEWS_CATEGORY_NAMES = [
   'Salud',
   'Educación',
   'Cultura',
+  'Deportes',
+  'Institucional',
   'Atención',
 ]
 

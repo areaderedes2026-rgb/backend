@@ -108,6 +108,22 @@ export async function searchPublicDatabase(raw) {
     municipalServiceRows = []
   }
 
+  let workRows = []
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, title, slug, status, location_label, description
+       FROM public_works
+       WHERE is_visible = 1
+         AND (title LIKE ? OR description LIKE ? OR location_label LIKE ?)
+       ORDER BY updated_at DESC
+       LIMIT ?`,
+      [like, like, like, lim],
+    )
+    workRows = rows
+  } catch {
+    workRows = []
+  }
+
   return {
     newsRows,
     eventRows,
@@ -118,5 +134,6 @@ export async function searchPublicDatabase(raw) {
     gastronomyRows,
     lodgingRows,
     municipalServiceRows,
+    workRows,
   }
 }

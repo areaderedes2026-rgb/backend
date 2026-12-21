@@ -4,6 +4,9 @@ export function mapCategoryRow(row) {
     id: String(row.id),
     name: row.name,
     slug: row.slug,
+    kind: row.kind === 'principal' ? 'principal' : 'tag',
+    showOnHome: Boolean(Number(row.show_on_home)),
+    homeOrder: Number(row.home_order) || 0,
     sortOrder: Number(row.sort_order) || 0,
     createdAt: row.created_at
       ? new Date(row.created_at).toISOString()

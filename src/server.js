@@ -5,6 +5,13 @@ import { ensureNewsAttachmentsTable, ensureNewsFeaturedColumn } from './models/n
 import { ensureHomeNewsCategories } from './services/news.service.js'
 import { ensureHomeLiveTable } from './models/homeLive.model.js'
 import { ensureNeighborhoodsTable } from './models/neighborhoods.model.js'
+import {
+  ensureCategoryTaxonomyColumns,
+  markKnownPrincipalCategories,
+} from './models/category.model.js'
+import { HOME_NEWS_CATEGORY_NAMES } from './utils/newsCategoryGuess.js'
+import { ensureNewsStoryTables } from './models/newsStory.model.js'
+import { ensureWorksTables, seedDraftWorks } from './models/works.model.js'
 
 const port = Number(process.env.PORT || 4000)
 async function bootstrap() {
@@ -55,6 +62,29 @@ async function bootstrap() {
     console.log('Esquema home_neighborhoods_content: OK')
   } catch (err) {
     console.error('No se pudo asegurar la tabla home_neighborhoods_content:', err?.message || err)
+  }
+
+  try {
+    await ensureCategoryTaxonomyColumns()
+    await markKnownPrincipalCategories(HOME_NEWS_CATEGORY_NAMES)
+    console.log('Esquema categories.kind: OK')
+  } catch (err) {
+    console.error('No se pudo asegurar la taxonomía de categorías:', err?.message || err)
+  }
+
+  try {
+    await ensureNewsStoryTables()
+    console.log('Esquema news_story_groups: OK')
+  } catch (err) {
+    console.error('No se pudo asegurar news_story_groups:', err?.message || err)
+  }
+
+  try {
+    await ensureWorksTables()
+    await seedDraftWorks()
+    console.log('Esquema public_works: OK')
+  } catch (err) {
+    console.error('No se pudo asegurar public_works:', err?.message || err)
   }
 
   const server = app.listen(port, () => {
