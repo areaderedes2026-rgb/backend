@@ -96,12 +96,48 @@ export async function runGlobalSearch(normalized) {
   } = await searchPublicDatabase(normalized)
   const normalizedQuery = normalizeText(normalized)
 
+  const CIVIC_KEYS = [
+    'bache',
+    'luz',
+    'luminaria',
+    'alumbrado',
+    'basura',
+    'residuo',
+    'arbol',
+    'arbolado',
+    'reclamo',
+    'reporte',
+    'encuesta',
+    'participa',
+    'cloaca',
+    'desague',
+    'senal',
+    'animal suelto',
+  ]
+  const civicHit = CIVIC_KEYS.some((k) => normalizedQuery.includes(k) || normalizeText(normalized).includes(k))
   const byPath = new Map()
 
   function add(item) {
     if (!item?.path) return
     if (byPath.has(item.path)) return
     byPath.set(item.path, item)
+  }
+
+  if (civicHit) {
+    add({
+      kind: 'civic',
+      id: 'reporte',
+      title: 'Hacer un reporte',
+      subtitle: 'Baches, luminarias, residuos y otros problemas del barrio.',
+      path: '/participa?reporte=1',
+    })
+    add({
+      kind: 'civic',
+      id: 'seguimiento',
+      title: 'Seguí tu reporte',
+      subtitle: 'Consultá el estado con el número de reporte.',
+      path: '/participa#segui-reporte',
+    })
   }
 
   for (const r of municipalServiceRows) {
@@ -152,7 +188,7 @@ export async function runGlobalSearch(normalized) {
       id: String(r.id),
       title: String(r.title || ''),
       subtitle: [r.place, when].filter(Boolean).join(' · '),
-      path: `/eventos?eventId=${encodeURIComponent(r.id)}`,
+      path: r.slug ? `/agenda/${encodeURIComponent(r.slug)}` : `/agenda?eventId=${encodeURIComponent(r.id)}`,
     })
   }
 

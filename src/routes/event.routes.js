@@ -1,10 +1,14 @@
 import { Router } from 'express'
 import { body, param } from 'express-validator'
 import {
+  calendarIcsCtrl,
   deleteEventCtrl,
+  getEventBySlugCtrl,
+  listEventCategoriesCtrl,
   listEventsAdminCtrl,
   listEventsCtrl,
   postEventCtrl,
+  putEventCategoryCtrl,
   putEventCtrl,
 } from '../controllers/event.controller.js'
 import { authenticate, requireStaff } from '../middlewares/auth.middleware.js'
@@ -13,7 +17,18 @@ import { validate } from '../middlewares/validate.middleware.js'
 const router = Router()
 
 router.get('/', listEventsCtrl)
+router.get('/calendar.ics', calendarIcsCtrl)
+router.get('/categories', listEventCategoriesCtrl)
+router.get('/slug/:slug', getEventBySlugCtrl)
 router.get('/admin', authenticate, requireStaff, listEventsAdminCtrl)
+
+router.put(
+  '/categories/:slug',
+  authenticate,
+  requireStaff,
+  [param('slug').trim().notEmpty(), body('name').trim().notEmpty(), validate],
+  putEventCategoryCtrl,
+)
 
 router.post(
   '/',
@@ -26,6 +41,14 @@ router.post(
     body('summary').optional().trim().isLength({ max: 1000 }),
     body('slug').optional().trim().isLength({ max: 220 }),
     body('eventDate').notEmpty().isISO8601(),
+    body('endsAt').optional({ nullable: true }).isISO8601(),
+    body('hasTime').optional().isBoolean(),
+    body('categorySlug').optional().trim().isLength({ max: 80 }),
+    body('mapPlaceSlug').optional().trim().isLength({ max: 160 }),
+    body('isFeatured').optional().isBoolean(),
+    body('ticketType').optional().isIn(['free', 'paid']),
+    body('ticketUrl').optional().trim().isLength({ max: 2048 }),
+    body('externalUrl').optional().trim().isLength({ max: 2048 }),
     body('sortOrder').optional().isInt({ min: 0 }),
     body('isActive').optional().isBoolean(),
     validate,
@@ -45,6 +68,14 @@ router.put(
     body('summary').optional().trim().isLength({ max: 1000 }),
     body('slug').optional().trim().isLength({ max: 220 }),
     body('eventDate').notEmpty().isISO8601(),
+    body('endsAt').optional({ nullable: true, checkFalsy: true }).isISO8601(),
+    body('hasTime').optional().isBoolean(),
+    body('categorySlug').optional().trim().isLength({ max: 80 }),
+    body('mapPlaceSlug').optional().trim().isLength({ max: 160 }),
+    body('isFeatured').optional().isBoolean(),
+    body('ticketType').optional().isIn(['free', 'paid']),
+    body('ticketUrl').optional().trim().isLength({ max: 2048 }),
+    body('externalUrl').optional().trim().isLength({ max: 2048 }),
     body('sortOrder').optional().isInt({ min: 0 }),
     body('isActive').optional().isBoolean(),
     validate,

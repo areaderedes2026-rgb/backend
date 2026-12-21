@@ -20,7 +20,7 @@ export async function searchPublicDatabase(raw) {
   )
 
   const [eventRows] = await pool.query(
-    `SELECT e.id, e.title, e.summary AS snippet, e.place, e.event_date
+    `SELECT e.id, e.slug, e.title, e.summary AS snippet, e.place, e.event_date
      FROM events e
      WHERE e.is_active = 1
        AND (

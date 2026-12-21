@@ -3,13 +3,16 @@ import {
   deleteEventRow,
   findEventByIdRow,
   findEventBySlugRow,
+  listEventCategories,
   listEventsRows,
   updateEventRow,
+  upsertEventCategory,
 } from '../models/event.model.js'
 import { AppError } from '../utils/AppError.js'
 import { slugify } from '../utils/slugify.js'
 import { assertOptimisticLock } from '../utils/concurrency.js'
 import { isPublicEventStillVisible } from '../utils/publicEventVisibility.js'
+import { buildCalendarIcs } from '../utils/ics.js'
 
 function cleanText(value, maxLen = 0) {
   const out = String(value || '').trim()
@@ -22,6 +25,12 @@ function cleanUrl(value, maxLen = 2048) {
   if (!out) return ''
   if (out.startsWith('http://') || out.startsWith('https://') || out.startsWith('/')) return out
   return ''
+}
+
+function parseDate(value) {
+  if (!value) return null
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? null : d
 }
 
 async function ensureUniqueSlug(baseSlug, excludeId = null) {
@@ -42,14 +51,14 @@ function sanitizePayload(payload) {
   const flyerUrl = cleanUrl(payload?.flyerUrl, 2048)
   const sortOrder = Math.max(0, Math.round(Number(payload?.sortOrder) || 0))
   const isActive = payload?.isActive !== false
-  const rawDate = payload?.eventDate ? new Date(payload.eventDate) : null
+  const eventDate = parseDate(payload?.eventDate)
+  const endsAt = parseDate(payload?.endsAt)
+  const hasTime = payload?.hasTime !== false
 
   if (!title) throw new AppError('El título del evento es obligatorio.', 400)
   if (!place) throw new AppError('El lugar del evento es obligatorio.', 400)
   if (!flyerUrl) throw new AppError('La imagen/flyer es obligatoria.', 400)
-  if (!rawDate || Number.isNaN(rawDate.getTime())) {
-    throw new AppError('La fecha del evento es inválida.', 400)
-  }
+  if (!eventDate) throw new AppError('La fecha del evento es inválida.', 400)
 
   return {
     title,
@@ -58,7 +67,15 @@ function sanitizePayload(payload) {
     flyerUrl,
     sortOrder,
     isActive,
-    eventDate: rawDate,
+    eventDate,
+    endsAt,
+    hasTime,
+    categorySlug: cleanText(payload?.categorySlug, 80) || 'cultura',
+    mapPlaceSlug: cleanText(payload?.mapPlaceSlug, 160),
+    isFeatured: payload?.isFeatured === true,
+    ticketType: payload?.ticketType === 'paid' ? 'paid' : 'free',
+    ticketUrl: cleanUrl(payload?.ticketUrl),
+    externalUrl: cleanUrl(payload?.externalUrl),
     slug: cleanText(payload?.slug, 220),
   }
 }
@@ -71,6 +88,13 @@ export async function listPublicEvents() {
 
 export async function listAdminEvents() {
   return listEventsRows({ onlyActive: false })
+}
+
+export async function getPublicEventBySlug(slug) {
+  const item = await findEventBySlugRow(String(slug || '').trim())
+  if (!item || !item.isActive) throw new AppError('Evento no encontrado.', 404)
+  if (!isPublicEventStillVisible(item.eventDate)) throw new AppError('Evento no encontrado.', 404)
+  return item
 }
 
 export async function createEvent(payload) {
@@ -98,4 +122,24 @@ export async function updateEvent(id, payload) {
 export async function removeEvent(id) {
   const ok = await deleteEventRow(Number(id))
   if (!ok) throw new AppError('Evento no encontrado.', 404)
+}
+
+export async function getEventCategories() {
+  return listEventCategories()
+}
+
+export async function saveEventCategory(payload) {
+  const item = await upsertEventCategory(payload)
+  if (!item) throw new AppError('La categoría es inválida.', 400)
+  return item
+}
+
+export async function getPublicCalendarIcs(origin = '') {
+  const items = await listPublicEvents()
+  return buildCalendarIcs(
+    items.map((e) => ({
+      ...e,
+      url: origin ? `${origin}/agenda/${encodeURIComponent(e.slug)}` : '',
+    })),
+  )
 }

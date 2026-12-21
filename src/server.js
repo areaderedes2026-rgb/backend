@@ -14,6 +14,7 @@ import { ensureNewsStoryTables } from './models/newsStory.model.js'
 import { ensureWorksTables, seedDraftWorks } from './models/works.model.js'
 import { migrateApprovedNewsTaxonomy } from './services/newsTaxonomy.service.js'
 import { ensureMapPlacesTables, seedMapPlaces } from './models/mapPlaces.model.js'
+import { ensureEventSchema } from './models/event.model.js'
 
 const port = Number(process.env.PORT || 4000)
 async function bootstrap() {
@@ -98,6 +99,13 @@ async function bootstrap() {
     console.log('Esquema map_places: OK')
   } catch (err) {
     console.error('No se pudo asegurar map_places:', err?.message || err)
+  }
+
+  try {
+    await ensureEventSchema()
+    console.log('Esquema events (agenda): OK')
+  } catch (err) {
+    console.error('No se pudo asegurar events:', err?.message || err)
   }
 
   const server = app.listen(port, () => {
