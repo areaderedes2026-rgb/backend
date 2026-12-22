@@ -18,6 +18,36 @@ export async function addNewsTag(newsId, categoryId) {
   )
 }
 
+/** Deja exactamente estas etiquetas; los identificadores inexistentes se ignoran. */
+export async function replaceNewsTags(newsId, categoryIds) {
+  await ensureNewsTagsTable()
+  await pool.query('DELETE FROM news_tags WHERE news_id = ?', [newsId])
+  if (!categoryIds.length) return
+  await pool.query(
+    `INSERT INTO news_tags (news_id, category_id)
+     SELECT ?, c.id FROM categories c WHERE c.id IN (${categoryIds.map(() => '?').join(',')})`,
+    [newsId, ...categoryIds],
+  )
+}
+
+export async function deleteTagLinks(categoryId) {
+  await ensureNewsTagsTable()
+  await pool.query('DELETE FROM news_tags WHERE category_id = ?', [categoryId])
+}
+
+/** Cuántas notas usan cada categoría, como principal o como etiqueta. */
+export async function countNewsByCategory() {
+  await ensureNewsTagsTable()
+  const [rows] = await pool.query(
+    `SELECT u.category_id, COUNT(*) AS total FROM (
+       SELECT id AS news_id, category_id FROM news WHERE category_id IS NOT NULL
+       UNION
+       SELECT news_id, category_id FROM news_tags
+     ) u GROUP BY u.category_id`,
+  )
+  return Object.fromEntries(rows.map((r) => [String(r.category_id), Number(r.total)]))
+}
+
 export async function findTagsByNewsIds(ids) {
   const list = [...new Set((ids || []).map(Number).filter((n) => n > 0))]
   if (!list.length) return new Map()

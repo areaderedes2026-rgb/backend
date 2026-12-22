@@ -1,4 +1,5 @@
 import { pool } from '../config/db.js'
+import { PUBLIC_VISIBLE_SQL } from './news.model.js'
 
 export async function ensureNewsStoryTables() {
   await pool.query(`
@@ -117,6 +118,8 @@ export async function updateStoryGroupRow(id, data) {
 
 export async function deleteStoryGroupRow(id) {
   const [result] = await pool.query(`DELETE FROM news_story_groups WHERE id = ?`, [id])
+  await pool.query(`DELETE FROM news_story_group_filters WHERE group_id = ?`, [id])
+  await pool.query(`DELETE FROM news_story_group_items WHERE group_id = ?`, [id])
   return result.affectedRows > 0
 }
 
@@ -161,12 +164,12 @@ export async function findNewsByCategoryIds(categoryIds, limit = 5) {
             c.name AS category_name
      FROM news n
      LEFT JOIN categories c ON c.id = n.category_id
-     WHERE n.published_at <= NOW()
-       AND COALESCE(n.status, 'published') <> 'draft'
-       AND n.category_id IN (${placeholders})
+     WHERE ${PUBLIC_VISIBLE_SQL}
+       AND (n.category_id IN (${placeholders}) OR EXISTS (
+         SELECT 1 FROM news_tags nt WHERE nt.news_id = n.id AND nt.category_id IN (${placeholders})))
      ORDER BY n.published_at DESC, n.id DESC
      LIMIT ?`,
-    [...ids, limit],
+    [...ids, ...ids, limit],
   )
   return rows
 }
@@ -181,8 +184,7 @@ export async function findNewsByIdsOrdered(ids) {
      FROM news n
      LEFT JOIN categories c ON c.id = n.category_id
      WHERE n.id IN (${placeholders})
-       AND n.published_at <= NOW()
-       AND COALESCE(n.status, 'published') <> 'draft'`,
+       AND ${PUBLIC_VISIBLE_SQL}`,
     list,
   )
   const byId = new Map(rows.map((r) => [Number(r.id), r]))

@@ -58,6 +58,28 @@ export async function readNewsSettings() {
   }
 }
 
+export async function writeNewsSettings(settings) {
+  await ensureNewsPublicTables()
+  await pool.query(
+    `INSERT INTO news_settings (id, content_json) VALUES (1, ?)
+     ON DUPLICATE KEY UPDATE content_json = VALUES(content_json)`,
+    [JSON.stringify(settings)],
+  )
+}
+
+/** Lecturas por nota desde un día dado y el primer día con registro. */
+export async function findViewsSince(day) {
+  await ensureNewsPublicTables()
+  const [byNews] = await pool.query(
+    'SELECT news_id, SUM(views) AS views FROM news_views_daily WHERE day >= ? GROUP BY news_id',
+    [day],
+  )
+  const [[first]] = await pool.query(
+    "SELECT DATE_FORMAT(MIN(day), '%Y-%m-%d') AS day FROM news_views_daily",
+  )
+  return { byNews, firstDay: first.day }
+}
+
 function buildWhere({ words = [], categoryId, mainCategoryId, from, to, excludeIds = [] }) {
   const where = [PUBLIC_VISIBLE_SQL]
   const values = []
@@ -165,9 +187,11 @@ export async function findUsedCategories() {
 export async function findLatestWithPhoto(categoryId) {
   const [rows] = await pool.query(
     `SELECT ${CARD_COLUMNS} FROM news n LEFT JOIN categories c ON c.id = n.category_id
-     WHERE ${PUBLIC_VISIBLE_SQL} AND n.category_id = ? AND n.image_url IS NOT NULL AND n.image_url <> ''
+     WHERE ${PUBLIC_VISIBLE_SQL} AND n.image_url IS NOT NULL AND n.image_url <> ''
+       AND (n.category_id = ? OR EXISTS (
+         SELECT 1 FROM news_tags lt WHERE lt.news_id = n.id AND lt.category_id = ?))
      ORDER BY n.published_at DESC, n.id DESC LIMIT 1`,
-    [categoryId],
+    [categoryId, categoryId],
   )
   return rows[0] ?? null
 }

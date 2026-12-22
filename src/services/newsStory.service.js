@@ -14,6 +14,7 @@ import {
   replaceStoryItems,
   updateStoryGroupRow,
 } from '../models/newsStory.model.js'
+import { argentinaDay } from '../models/newsPublic.model.js'
 import { AppError } from '../utils/AppError.js'
 
 function clipTitle(value) {
@@ -40,18 +41,19 @@ function mapNewsLite(row) {
   }
 }
 
-function isGroupCurrent(row, now = new Date()) {
+/** Columna DATE a "AAAA-MM-DD": el driver la entrega como medianoche local. */
+function dayOf(value) {
+  if (!value) return null
+  const d = new Date(value)
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+}
+
+function isGroupCurrent(row) {
   if (!Number(row.is_active)) return false
-  const day = now.toISOString().slice(0, 10)
-  if (row.starts_at) {
-    const start = new Date(row.starts_at).toISOString().slice(0, 10)
-    if (day < start) return false
-  }
-  if (row.ends_at) {
-    const end = new Date(row.ends_at).toISOString().slice(0, 10)
-    if (day > end) return false
-  }
-  return true
+  const today = argentinaDay()
+  const start = dayOf(row.starts_at)
+  const end = dayOf(row.ends_at)
+  return !(start && today < start) && !(end && today > end)
 }
 
 async function resolveGroupItems(row) {
@@ -80,8 +82,9 @@ export async function mapStoryGroup(row, { includeItems = true } = {}) {
     type: row.type,
     itemCount: Number(row.item_count) || 5,
     isActive: Boolean(Number(row.is_active)),
-    startsAt: row.starts_at ? new Date(row.starts_at).toISOString().slice(0, 10) : null,
-    endsAt: row.ends_at ? new Date(row.ends_at).toISOString().slice(0, 10) : null,
+    startsAt: dayOf(row.starts_at),
+    endsAt: dayOf(row.ends_at),
+    isCurrent: isGroupCurrent(row),
     sortOrder: Number(row.sort_order) || 0,
     categoryIds: categoryIds.map(String),
     newsIds: itemRows.map((x) => String(x.news_id)),
@@ -133,6 +136,9 @@ function parsePayload(payload) {
   if (!title) throw new AppError('El título es obligatorio (máximo 12 caracteres).', 400)
   const itemCount = Math.min(5, Math.max(3, Number(payload.itemCount) || 5))
   const type = payload.type === 'manual' ? 'manual' : 'auto'
+  if (payload.startsAt && payload.endsAt && payload.startsAt > payload.endsAt) {
+    throw new AppError('La fecha de fin es anterior a la de inicio.', 400)
+  }
   return {
     title,
     coverImageUrl: payload.coverImageUrl ? String(payload.coverImageUrl).trim() : null,
@@ -148,7 +154,9 @@ function parsePayload(payload) {
 }
 
 export async function createStoryGroup(payload) {
-  const data = parsePayload(payload)
+  const groups = await listStoryGroups()
+  const last = Math.max(0, ...groups.map((g) => Number(g.sort_order) || 0))
+  const data = parsePayload({ ...payload, sortOrder: last + 10 })
   const row = await createStoryGroupRow(data)
   await replaceStoryFilters(row.id, data.categoryIds)
   await replaceStoryItems(row.id, data.newsIds)
@@ -158,7 +166,8 @@ export async function createStoryGroup(payload) {
 export async function updateStoryGroup(id, payload) {
   const existing = await findStoryGroupById(Number(id))
   if (!existing) throw new AppError('Grupo de historias no encontrado.', 404)
-  const data = parsePayload({ ...existing, ...payload, title: payload.title ?? existing.title })
+  const current = await mapStoryGroup(existing, { includeItems: false })
+  const data = parsePayload({ ...current, ...payload })
   await updateStoryGroupRow(existing.id, data)
   if (payload.categoryIds !== undefined) await replaceStoryFilters(existing.id, data.categoryIds)
   if (payload.newsIds !== undefined) await replaceStoryItems(existing.id, data.newsIds)

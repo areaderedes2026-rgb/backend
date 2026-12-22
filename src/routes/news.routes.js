@@ -11,6 +11,9 @@ import {
   deleteNews,
   postNewsInteraction,
   getNewsStats,
+  getNewsSettings,
+  listAdminNews,
+  putNewsSettings,
   getNewsSitemap,
 } from '../controllers/news.controller.js'
 import {
@@ -67,6 +70,21 @@ router.delete(
 
 router.get('/stats/overview', authenticate, requireStaff, getNewsStats)
 
+router.get('/admin-list', authenticate, requireStaff, listAdminNews)
+router.get('/settings', authenticate, requireStaff, getNewsSettings)
+router.put(
+  '/settings',
+  authenticate,
+  requireStaff,
+  [
+    body('whatsappChannelUrl').optional().isString().isLength({ max: 500 }),
+    body('topicIds').optional().isArray({ max: 4 }),
+    body('topicIds.*').optional().isInt({ min: 1 }),
+    validate,
+  ],
+  putNewsSettings,
+)
+
 router.get(
   '/:idOrSlug',
   optionalAuthenticate,
@@ -87,8 +105,8 @@ router.post(
   requireStaff,
   [
     body('title').trim().notEmpty().isLength({ max: 500 }),
-    body('summary').trim().notEmpty(),
-    body('body').trim().notEmpty(),
+    body('summary').optional({ nullable: true }).trim(),
+    body('body').optional({ nullable: true }).trim(),
     body('slug').optional().trim().isLength({ max: 220 }),
     body('categoryId').optional().isInt({ min: 1 }),
     body('imageUrl').optional({ nullable: true }),
@@ -108,6 +126,8 @@ router.post(
     body('seoTitle').optional({ nullable: true }).isString().isLength({ max: 180 }),
     body('seoDescription').optional({ nullable: true }).isString().isLength({ max: 320 }),
     body('relatedIds').optional().isArray({ max: 8 }),
+    body('tagIds').optional().isArray({ max: 12 }),
+    body('tagIds.*').optional().isInt({ min: 1 }),
     body('galleryItems').optional().isArray({ max: 20 }),
     body('featured').optional().isBoolean({ loose: true }),
     body('isFeatured').optional().isBoolean({ loose: true }),
@@ -157,6 +177,8 @@ router.put(
     body('seoTitle').optional({ nullable: true }).isString().isLength({ max: 180 }),
     body('seoDescription').optional({ nullable: true }).isString().isLength({ max: 320 }),
     body('relatedIds').optional().isArray({ max: 8 }),
+    body('tagIds').optional().isArray({ max: 12 }),
+    body('tagIds.*').optional().isInt({ min: 1 }),
     body('galleryItems').optional().isArray({ max: 20 }),
     body('featured').optional().isBoolean({ loose: true }),
     body('isFeatured').optional().isBoolean({ loose: true }),

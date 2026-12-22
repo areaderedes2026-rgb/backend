@@ -143,3 +143,11 @@ export async function countNewsByCategoryId(categoryId) {
   )
   return Number(total)
 }
+
+/** Orden con el que se muestran las categorías principales. */
+export async function reorderCategoryRows(ids) {
+  await ensureCategoryTaxonomyColumns()
+  for (const [i, id] of ids.entries()) {
+    await pool.query('UPDATE categories SET home_order = ? WHERE id = ?', [(i + 1) * 10, id])
+  }
+}

@@ -5,6 +5,7 @@ import {
   getCategory,
   postCategory,
   putCategory,
+  putCategoryOrder,
   deleteCategory,
 } from '../controllers/category.controller.js'
 import { authenticate, requireStaff } from '../middlewares/auth.middleware.js'
@@ -30,6 +31,14 @@ router.post(
     validate,
   ],
   postCategory,
+)
+
+router.put(
+  '/reorder',
+  authenticate,
+  requireStaff,
+  [body('ids').isArray({ min: 1, max: 200 }), body('ids.*').isInt({ min: 1 }), validate],
+  putCategoryOrder,
 )
 
 router.put(

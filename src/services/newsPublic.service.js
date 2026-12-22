@@ -9,9 +9,13 @@ import {
   findPublishedDates,
   findRelated,
   findUsedCategories,
+  findViewsSince,
   readNewsSettings,
+  writeNewsSettings,
 } from '../models/newsPublic.model.js'
 import { findCategoryBySlug } from '../models/category.model.js'
+import { countNewsByCategory } from '../models/newsTag.model.js'
+import { AppError } from '../utils/AppError.js'
 
 const MAX_TOPICS = 4
 
@@ -86,6 +90,45 @@ function safeHttpsUrl(value) {
   return /^https:\/\//i.test(url) ? url : ''
 }
 
+function topicIdsOf(settings) {
+  return Array.isArray(settings.topicIds) ? settings.topicIds.map(Number).filter(Boolean) : []
+}
+
+/** Ajustes del módulo para el panel. */
+export async function getNewsAdminSettings() {
+  const [settings, usage] = await Promise.all([readNewsSettings(), countNewsByCategory()])
+  return {
+    whatsappChannelUrl: safeHttpsUrl(settings.whatsappChannelUrl),
+    topicIds: topicIdsOf(settings).map(String),
+    usage,
+  }
+}
+
+export async function updateNewsAdminSettings(payload) {
+  const settings = await readNewsSettings()
+  if (payload.whatsappChannelUrl !== undefined) {
+    const raw = String(payload.whatsappChannelUrl).trim()
+    const url = safeHttpsUrl(raw)
+    if (raw && !url) throw new AppError('El enlace tiene que empezar con https://', 400)
+    settings.whatsappChannelUrl = url
+  }
+  if (payload.topicIds !== undefined) {
+    settings.topicIds = [...new Set(payload.topicIds.map(Number))].slice(0, MAX_TOPICS)
+  }
+  await writeNewsSettings(settings)
+  return getNewsAdminSettings()
+}
+
+/** Lecturas por nota de los últimos 30 días; `since` avisa si el registro empezó después. */
+export async function getRecentViews() {
+  const since = argentinaDay(new Date(Date.now() - 29 * 24 * 60 * 60 * 1000))
+  const { byNews, firstDay } = await findViewsSince(since)
+  return {
+    since: firstDay && firstDay > since ? firstDay : since,
+    byNews: Object.fromEntries(byNews.map((row) => [String(row.news_id), Number(row.views)])),
+  }
+}
+
 export async function getNewsOverview() {
   const [featured, mostRead, dates, categories, settings] = await Promise.all([
     findFeatured(),
@@ -95,8 +138,12 @@ export async function getNewsOverview() {
     readNewsSettings(),
   ])
   const principals = categories.filter((row) => row.kind === 'principal')
-  const latest = await Promise.all(principals.map((row) => findLatestWithPhoto(row.id)))
-  const topics = principals
+  // Los temas elegidos en el panel, en su orden; si no se eligió ninguno, las categorías principales.
+  const byId = new Map(categories.map((row) => [Number(row.id), row]))
+  const chosen = topicIdsOf(settings).map((id) => byId.get(id)).filter(Boolean)
+  const candidates = chosen.length ? chosen : principals
+  const latest = await Promise.all(candidates.map((row) => findLatestWithPhoto(row.id)))
+  const topics = candidates
     .map((row, i) => ({ row, news: latest[i] }))
     .filter((topic) => topic.news)
     .slice(0, MAX_TOPICS)

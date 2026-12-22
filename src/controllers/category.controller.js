@@ -5,6 +5,7 @@ import {
   createCategoryRecord,
   updateCategoryRecord,
   removeCategory,
+  reorderCategories,
 } from '../services/category.service.js'
 
 export const listCategories = asyncHandler(async (req, res) => {
@@ -25,6 +26,10 @@ export const postCategory = asyncHandler(async (req, res) => {
 export const putCategory = asyncHandler(async (req, res) => {
   const category = await updateCategoryRecord(req.params.id, req.body)
   res.status(200).json({ ok: true, category })
+})
+
+export const putCategoryOrder = asyncHandler(async (req, res) => {
+  res.status(200).json({ ok: true, items: await reorderCategories(req.body.ids) })
 })
 
 export const deleteCategory = asyncHandler(async (req, res) => {

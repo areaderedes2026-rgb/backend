@@ -555,6 +555,27 @@ export async function insertNewsAttachments(newsId, items) {
   }
 }
 
+export async function listNewsForAdmin(q = '') {
+  const words = q.split(/\s+/).filter(Boolean).map((word) => `%${word.replace(/[\\%_]/g, '\\$&')}%`)
+  const where = words.map(() => "CONCAT_WS(' ', n.title, n.summary, n.body) LIKE ?")
+  const [rows] = await pool.query(
+    `SELECT n.id, n.slug, n.title, n.summary, n.image_url, n.category_id, n.published_at, n.status,
+       n.is_featured, c.name AS category_name,
+       COALESCE(ns.views_count, 0) AS views,
+       COALESCE(ns.share_facebook_count + ns.share_whatsapp_count + ns.share_instagram_count
+         + COALESCE(ns.share_twitter_count, 0) + ns.share_native_count + ns.share_copy_link_count, 0) AS shares,
+       COALESCE(ns.useful_yes_count, 0) AS useful_yes,
+       COALESCE(ns.useful_no_count, 0) AS useful_no
+     FROM news n
+     LEFT JOIN categories c ON c.id = n.category_id
+     LEFT JOIN news_stats ns ON ns.news_id = n.id
+     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+     ORDER BY n.published_at DESC, n.id DESC`,
+    words,
+  )
+  return rows
+}
+
 export async function listNewsForTaxonomy() {
   const [rows] = await pool.query(
     `SELECT n.id, n.title, n.summary, n.body, n.category_id,

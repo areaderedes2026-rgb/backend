@@ -7,7 +7,9 @@ import {
   updateCategoryRow,
   deleteCategoryRow,
   countNewsByCategoryId,
+  reorderCategoryRows,
 } from '../models/category.model.js'
+import { deleteTagLinks } from '../models/newsTag.model.js'
 import { mapCategoryRow } from '../utils/mapCategory.js'
 import { slugify } from '../utils/slugify.js'
 import { AppError } from '../utils/AppError.js'
@@ -109,7 +111,7 @@ export async function updateCategoryRecord(id, payload) {
     data.kind = payload.kind === 'principal' ? 'principal' : 'tag'
   }
   if (payload.showOnHome !== undefined) {
-    data.showOnHome = Boolean(payload.showOnHome)
+    data.showOnHome = payload.showOnHome === true || payload.showOnHome === 'true'
   }
   if (payload.homeOrder !== undefined) {
     const n = Number(payload.homeOrder)
@@ -130,4 +132,10 @@ export async function removeCategory(id) {
   }
   const ok = await deleteCategoryRow(Number(id))
   if (!ok) throw new AppError('Categoría no encontrada.', 404)
+  await deleteTagLinks(Number(id))
+}
+
+export async function reorderCategories(ids) {
+  await reorderCategoryRows(ids.map(Number))
+  return getCategoriesList()
 }

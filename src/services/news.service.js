@@ -1,6 +1,7 @@
 import {
   findAllNews,
   findNewsByIdOrSlug,
+  listNewsForAdmin,
   findNewsById,
   createNews,
   updateNews,
@@ -29,8 +30,9 @@ import {
   findCategoryByName,
   createCategoryRow,
 } from '../models/category.model.js'
+import { getRecentViews } from './newsPublic.service.js'
 import { mapNewsRow } from '../utils/mapNews.js'
-import { findTagsByNewsIds } from '../models/newsTag.model.js'
+import { findTagsByNewsIds, replaceNewsTags } from '../models/newsTag.model.js'
 import {
   HOME_NEWS_CATEGORY_NAMES,
   categoryNeedsGuess,
@@ -158,16 +160,29 @@ function normalizeStatus(value) {
   return 'published'
 }
 
+/** Con fecha futura queda programada; si la fecha ya pasó, publicada. */
+function resolveStatus(status, publishedAt) {
+  const wanted = normalizeStatus(status)
+  if (wanted === 'draft') return 'draft'
+  return new Date(publishedAt).getTime() > Date.now() ? 'scheduled' : 'published'
+}
+
+/** Un borrador puede estar incompleto; lo que ve el público, no. */
+function assertPublishable({ status, summary, body }) {
+  if (status === 'draft') return
+  if (!String(summary || '').trim() || !String(body || '').trim()) {
+    throw new AppError('Para publicar faltan la bajada o el texto. Podés guardarla como borrador.', 400)
+  }
+}
+
+function normalizeTagIds(input, categoryId) {
+  if (!Array.isArray(input)) return []
+  const ids = input.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n !== Number(categoryId))
+  return [...new Set(ids)].slice(0, 12)
+}
+
 function extraNewsFieldsFromPayload(payload) {
   const data = {}
-  if (payload.status !== undefined) data.status = normalizeStatus(payload.status)
-  if (payload.scheduledAt !== undefined) {
-    if (!payload.scheduledAt) data.scheduledAt = null
-    else {
-      const d = new Date(payload.scheduledAt)
-      data.scheduledAt = Number.isNaN(d.getTime()) ? null : d
-    }
-  }
   if (payload.byline !== undefined) data.byline = String(payload.byline || '').trim().slice(0, 180)
   if (payload.coverCaption !== undefined) data.coverCaption = String(payload.coverCaption || '').trim().slice(0, 300)
   if (payload.coverCredit !== undefined) data.coverCredit = String(payload.coverCredit || '').trim().slice(0, 180)
@@ -221,6 +236,28 @@ ${urls}
 </urlset>`
 }
 
+/** Listado del panel, sin el cuerpo de las notas. Con `q` busca también dentro del texto. */
+export async function getAdminNewsList(q = '') {
+  const rows = await listNewsForAdmin(String(q).trim().slice(0, 100))
+  return rows.map((row) => ({
+    id: String(row.id),
+    slug: row.slug,
+    title: row.title,
+    summary: row.summary || '',
+    imageUrl: row.image_url || null,
+    category: row.category_name || '',
+    categoryId: row.category_id != null ? String(row.category_id) : null,
+    publishedAt: row.published_at ? new Date(row.published_at).toISOString() : null,
+    // Una programada cuya hora ya llegó está a la vista de todos.
+    status: isPubliclyVisible(row) ? 'published' : row.status,
+    featured: Boolean(Number(row.is_featured)),
+    views: Number(row.views),
+    shares: Number(row.shares),
+    usefulYes: Number(row.useful_yes),
+    usefulNo: Number(row.useful_no),
+  }))
+}
+
 async function ensureUniqueSlug(base, excludeId = null) {
   let slug = base
   let n = 0
@@ -240,9 +277,6 @@ export async function createNewsRecord(payload, createdBy) {
 
   const summary = String(payload.summary ?? '').trim()
   const body = String(payload.body ?? '').trim()
-  if (!summary || !body) {
-    throw new AppError('Resumen y cuerpo son obligatorios.', 400)
-  }
 
   const publishedAt = payload.publishedAt
     ? new Date(payload.publishedAt)
@@ -251,12 +285,15 @@ export async function createNewsRecord(payload, createdBy) {
     throw new AppError('Fecha de publicación inválida.', 400)
   }
 
+  const status = resolveStatus(payload.status, publishedAt)
+  assertPublishable({ status, summary, body })
   const categoryId = await resolveCategoryIdOrDefault(payload)
 
-  const extras = extraNewsFieldsFromPayload({
-    ...payload,
-    status: payload.status ?? 'published',
-  })
+  const extras = {
+    ...extraNewsFieldsFromPayload(payload),
+    status,
+    scheduledAt: status === 'scheduled' ? publishedAt : null,
+  }
   const galleryInput = payload.galleryItems ?? payload.galleryUrls
 
   const row = await createNews({
@@ -280,6 +317,7 @@ export async function createNewsRecord(payload, createdBy) {
   if (attachments.length) {
     await persistNewsAttachments(row.id, attachments)
   }
+  await replaceNewsTags(row.id, normalizeTagIds(payload.tagIds, categoryId))
   await ensureNewsStats(row.id)
 
   return mapNewsWithMedia(row)
@@ -302,14 +340,7 @@ export async function updateNewsRecord(id, payload, updatedBy) {
   if (payload.categoryId !== undefined) {
     data.categoryId = await resolveCategoryIdOrDefault(payload)
   }
-  if (payload.imageUrl !== undefined) {
-    const nextCover = payload.imageUrl
-    const prevCover = existing.image_url
-    if (prevCover && prevCover !== nextCover) {
-      await deleteManagedFileByUrl(prevCover)
-    }
-    data.imageUrl = nextCover
-  }
+  if (payload.imageUrl !== undefined) data.imageUrl = payload.imageUrl || null
   if (payload.publishedAt !== undefined) {
     const d = new Date(payload.publishedAt)
     if (Number.isNaN(d.getTime())) {
@@ -319,30 +350,44 @@ export async function updateNewsRecord(id, payload, updatedBy) {
   }
   if (payload.slug !== undefined) {
     const s = String(payload.slug).trim()
-    if (s && (await slugExists(s, Number(id)))) {
-      throw new AppError('Ya existe otra noticia con ese slug.', 409)
-    }
-    data.slug = s || existing.slug
+    data.slug = s ? await ensureUniqueSlug(s, Number(id)) : existing.slug
   }
   if (payload.featured !== undefined || payload.isFeatured !== undefined) {
     data.isFeatured = asBool(payload.featured ?? payload.isFeatured) ? 1 : 0
   }
   Object.assign(data, extraNewsFieldsFromPayload(payload))
+  if (payload.status !== undefined || payload.publishedAt !== undefined) {
+    const publishedAt = data.publishedAt ?? existing.published_at
+    data.status = resolveStatus(payload.status ?? existing.status, publishedAt)
+    data.scheduledAt = data.status === 'scheduled' ? publishedAt : null
+  }
+  assertPublishable({
+    status: data.status ?? existing.status,
+    summary: data.summary ?? existing.summary,
+    body: data.body ?? existing.body,
+  })
 
+  const prevGallery = await findGalleryUrlsByNewsId(Number(id))
   const row = await updateNews(Number(id), data, updatedBy ?? null)
   if (data.isFeatured === 1 && row) {
     await enforceFeaturedLimit(row.id)
   }
 
   const galleryPayload = payload.galleryItems ?? payload.galleryUrls
+  let nextGallery = prevGallery
   if (galleryPayload !== undefined) {
-    const prev = await findGalleryUrlsByNewsId(Number(id))
     const next = normalizeGalleryUrls(galleryPayload)
-    const nextUrls = next.map((item) => item.url)
-    const removed = prev.filter((u) => !nextUrls.includes(u))
-    await deleteManagedFilesByUrls(removed)
+    nextGallery = next.map((item) => item.url)
     await deleteGalleryByNewsId(Number(id))
     await insertGalleryImages(Number(id), next)
+  }
+  // Se borran recién ahora y solo las que la nota ya no usa: una foto puede pasar de galería a portada.
+  const inUse = new Set([row.image_url, ...nextGallery])
+  const unused = [existing.image_url, ...prevGallery].filter((url) => url && !inUse.has(url))
+  await deleteManagedFilesByUrls([...new Set(unused)])
+
+  if (payload.tagIds !== undefined) {
+    await replaceNewsTags(Number(id), normalizeTagIds(payload.tagIds, row.category_id))
   }
 
   if (payload.attachments !== undefined) {
@@ -354,7 +399,7 @@ export async function updateNewsRecord(id, payload, updatedBy) {
 
 export async function recordNewsInteraction(idOrSlug, type, channel = null) {
   const row = await findNewsByIdOrSlug(idOrSlug)
-  if (!row) return null
+  if (!isPubliclyVisible(row)) return null
   if (type === 'view') {
     await recordNewsView(row.id)
   } else if (type === 'share' && channel) {
@@ -367,7 +412,8 @@ export async function recordNewsInteraction(idOrSlug, type, channel = null) {
 }
 
 export async function getNewsStatsDashboard() {
-  return getNewsStatsOverview()
+  const [overview, recent] = await Promise.all([getNewsStatsOverview(), getRecentViews()])
+  return { ...overview, recent }
 }
 
 /**

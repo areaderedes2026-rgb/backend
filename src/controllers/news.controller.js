@@ -1,5 +1,6 @@
 import { asyncHandler } from '../utils/asyncHandler.js'
 import {
+  getAdminNewsList,
   getAllNewsMapped,
   getOneNews,
   createNewsRecord,
@@ -9,7 +10,13 @@ import {
   getNewsStatsDashboard,
   getNewsSitemapXml,
 } from '../services/news.service.js'
-import { getNewsContext, getNewsFeed, getNewsOverview } from '../services/newsPublic.service.js'
+import {
+  getNewsAdminSettings,
+  getNewsContext,
+  getNewsFeed,
+  getNewsOverview,
+  updateNewsAdminSettings,
+} from '../services/newsPublic.service.js'
 import { AppError } from '../utils/AppError.js'
 
 function isStaff(req) {
@@ -58,6 +65,18 @@ export const getNewsSitemap = asyncHandler(async (req, res) => {
   res.setHeader('Content-Type', 'application/xml; charset=utf-8')
   res.setHeader('Cache-Control', 'public, max-age=600')
   res.status(200).send(xml)
+})
+
+export const listAdminNews = asyncHandler(async (req, res) => {
+  res.status(200).json({ items: await getAdminNewsList(req.query.q) })
+})
+
+export const getNewsSettings = asyncHandler(async (_req, res) => {
+  res.status(200).json(await getNewsAdminSettings())
+})
+
+export const putNewsSettings = asyncHandler(async (req, res) => {
+  res.status(200).json(await updateNewsAdminSettings(req.body))
 })
 
 export const postNews = asyncHandler(async (req, res) => {
