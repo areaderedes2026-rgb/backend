@@ -11,7 +11,7 @@ import {
 import { AppError } from '../utils/AppError.js'
 import { slugify } from '../utils/slugify.js'
 import { assertOptimisticLock } from '../utils/concurrency.js'
-import { isPublicEventStillVisible } from '../utils/publicEventVisibility.js'
+import { eventDays, isPublicEventStillVisible } from '../utils/publicEventVisibility.js'
 import { buildCalendarIcs } from '../utils/ics.js'
 
 function cleanText(value, maxLen = 0) {
@@ -47,7 +47,7 @@ async function ensureUniqueSlug(baseSlug, excludeId = null) {
 function sanitizePayload(payload) {
   const title = cleanText(payload?.title, 180)
   const place = cleanText(payload?.place, 180)
-  const summary = cleanText(payload?.summary, 1000)
+  const summary = cleanText(payload?.summary, 4000)
   const flyerUrl = cleanUrl(payload?.flyerUrl, 2048)
   const sortOrder = Math.max(0, Math.round(Number(payload?.sortOrder) || 0))
   const isActive = payload?.isActive !== false
@@ -59,6 +59,9 @@ function sanitizePayload(payload) {
   if (!place) throw new AppError('El lugar del evento es obligatorio.', 400)
   if (!flyerUrl) throw new AppError('La imagen/flyer es obligatoria.', 400)
   if (!eventDate) throw new AppError('La fecha del evento es inválida.', 400)
+  if (endsAt && endsAt < eventDate) {
+    throw new AppError('El evento no puede terminar antes de empezar.', 400)
+  }
 
   return {
     title,
@@ -83,7 +86,41 @@ function sanitizePayload(payload) {
 export async function listPublicEvents() {
   const rows = await listEventsRows({ onlyActive: true })
   const now = Date.now()
-  return rows.filter((row) => isPublicEventStillVisible(row.eventDate, now))
+  return rows.filter((row) => isPublicEventStillVisible(row, now))
+}
+
+function fold(text) {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+}
+
+/** Eventos que ya pasaron, del más reciente al más viejo. */
+export async function listPastEvents({ q = '', cat = '', day = '', offset = 0, limit = 8 } = {}) {
+  const now = Date.now()
+  const words = fold(q).split(/\s+/).filter(Boolean)
+  const rows = (await listEventsRows({ onlyActive: true }))
+    .filter((row) => {
+      if (isPublicEventStillVisible(row, now)) return false
+      if (cat && row.categorySlug !== cat) return false
+      if (day) {
+        const { from, to } = eventDays(row)
+        if (day < from || day > to) return false
+      }
+      const text = fold(`${row.title} ${row.place} ${row.summary} ${row.categoryName || ''}`)
+      return words.every((word) => text.includes(word))
+    })
+    .sort((a, b) => new Date(b.eventDate) - new Date(a.eventDate))
+  return { items: rows.slice(offset, offset + limit), total: rows.length }
+}
+
+/** Lo mínimo para marcar los días en el calendario, incluidos los pasados. */
+export async function listEventDays() {
+  const rows = await listEventsRows({ onlyActive: true })
+  return rows
+    .map((row) => ({ id: row.id, ...eventDays(row), categorySlug: row.categorySlug }))
+    .filter((row) => row.from)
 }
 
 export async function listAdminEvents() {
@@ -93,7 +130,6 @@ export async function listAdminEvents() {
 export async function getPublicEventBySlug(slug) {
   const item = await findEventBySlugRow(String(slug || '').trim())
   if (!item || !item.isActive) throw new AppError('Evento no encontrado.', 404)
-  if (!isPublicEventStillVisible(item.eventDate)) throw new AppError('Evento no encontrado.', 404)
   return item
 }
 
@@ -114,8 +150,8 @@ export async function updateEvent(id, payload) {
     Boolean(payload?.forceOverwrite),
   )
   const data = sanitizePayload(payload)
-  const baseSlug = data.slug || slugify(data.title)
-  data.slug = await ensureUniqueSlug(baseSlug, Number(id))
+  // La dirección no cambia al editar: los enlaces ya compartidos tienen que seguir andando.
+  data.slug = data.slug ? await ensureUniqueSlug(data.slug, Number(id)) : existing.slug
   return updateEventRow(Number(id), data)
 }
 

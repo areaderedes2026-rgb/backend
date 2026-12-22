@@ -182,7 +182,13 @@ export async function runGlobalSearch(normalized) {
   }
 
   for (const r of eventRows) {
-    const when = r.event_date ? new Date(r.event_date).toLocaleString('es-AR') : ''
+    const when = r.event_date
+      ? new Date(r.event_date).toLocaleString('es-AR', {
+          timeZone: 'America/Argentina/Buenos_Aires',
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        })
+      : ''
     add({
       kind: 'event',
       id: String(r.id),

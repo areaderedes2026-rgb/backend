@@ -5,8 +5,10 @@ import {
   deleteEventCtrl,
   getEventBySlugCtrl,
   listEventCategoriesCtrl,
+  listEventDaysCtrl,
   listEventsAdminCtrl,
   listEventsCtrl,
+  listPastEventsCtrl,
   postEventCtrl,
   putEventCategoryCtrl,
   putEventCtrl,
@@ -19,6 +21,8 @@ const router = Router()
 router.get('/', listEventsCtrl)
 router.get('/calendar.ics', calendarIcsCtrl)
 router.get('/categories', listEventCategoriesCtrl)
+router.get('/past', listPastEventsCtrl)
+router.get('/days', listEventDaysCtrl)
 router.get('/slug/:slug', getEventBySlugCtrl)
 router.get('/admin', authenticate, requireStaff, listEventsAdminCtrl)
 
@@ -38,10 +42,10 @@ router.post(
     body('title').trim().notEmpty().isLength({ max: 180 }),
     body('place').trim().notEmpty().isLength({ max: 180 }),
     body('flyerUrl').trim().notEmpty().isLength({ max: 2048 }),
-    body('summary').optional().trim().isLength({ max: 1000 }),
+    body('summary').optional().trim().isLength({ max: 4000 }),
     body('slug').optional().trim().isLength({ max: 220 }),
     body('eventDate').notEmpty().isISO8601(),
-    body('endsAt').optional({ nullable: true }).isISO8601(),
+    body('endsAt').optional({ nullable: true, checkFalsy: true }).isISO8601(),
     body('hasTime').optional().isBoolean(),
     body('categorySlug').optional().trim().isLength({ max: 80 }),
     body('mapPlaceSlug').optional().trim().isLength({ max: 160 }),
@@ -65,7 +69,7 @@ router.put(
     body('title').trim().notEmpty().isLength({ max: 180 }),
     body('place').trim().notEmpty().isLength({ max: 180 }),
     body('flyerUrl').trim().notEmpty().isLength({ max: 2048 }),
-    body('summary').optional().trim().isLength({ max: 1000 }),
+    body('summary').optional().trim().isLength({ max: 4000 }),
     body('slug').optional().trim().isLength({ max: 220 }),
     body('eventDate').notEmpty().isISO8601(),
     body('endsAt').optional({ nullable: true, checkFalsy: true }).isISO8601(),

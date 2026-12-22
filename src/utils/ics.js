@@ -1,11 +1,15 @@
+/** Corta las líneas largas sin partir tildes ni emojis (el límite es de 75 bytes). */
 function fold(line) {
-  const s = String(line)
-  if (s.length <= 74) return s
-  let out = s.slice(0, 74)
-  let rest = s.slice(74)
-  while (rest.length) {
-    out += `\r\n ${rest.slice(0, 73)}`
-    rest = rest.slice(73)
+  let out = ''
+  let size = 0
+  for (const char of String(line)) {
+    const bytes = Buffer.byteLength(char)
+    if (size + bytes > 74) {
+      out += '\r\n '
+      size = 1
+    }
+    out += char
+    size += bytes
   }
   return out
 }
@@ -29,7 +33,7 @@ export function toIcsLocal(iso, hasTime) {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(d)
   const get = (t) => parts.find((p) => p.type === t)?.value || '00'
   const y = get('year')
@@ -54,7 +58,10 @@ export function buildCalendarIcs(events, { calName = 'Agenda Trancas' } = {}) {
     const hasTime = event.hasTime !== false
     const start = toIcsLocal(event.eventDate, hasTime)
     const endSrc = event.endsAt || event.eventDate
-    let end = toIcsLocal(endSrc, hasTime)
+    // En los eventos de día completo el fin no se incluye: va el día siguiente.
+    let end = hasTime
+      ? toIcsLocal(endSrc, true)
+      : toIcsLocal(new Date(new Date(endSrc).getTime() + 24 * 60 * 60 * 1000), false)
     if (hasTime && end === start) {
       const plus = new Date(new Date(event.eventDate).getTime() + 60 * 60 * 1000)
       end = toIcsLocal(plus.toISOString(), true)
@@ -73,8 +80,8 @@ export function buildCalendarIcs(events, { calName = 'Agenda Trancas' } = {}) {
     }
     lines.push(`SUMMARY:${icsEscape(event.title)}`)
     if (event.place) lines.push(`LOCATION:${icsEscape(event.place)}`)
-    const desc = [event.summary, event.externalUrl].filter(Boolean).join('\\n')
-    if (desc) lines.push(`DESCRIPTION:${icsEscape(event.summary || '')}`)
+    const desc = [event.summary, event.externalUrl].filter(Boolean).join('\n')
+    if (desc) lines.push(`DESCRIPTION:${icsEscape(desc)}`)
     if (event.url) lines.push(`URL:${icsEscape(event.url)}`)
     lines.push('END:VEVENT')
   }

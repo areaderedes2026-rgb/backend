@@ -9,7 +9,18 @@ async function addColumn(sql) {
   }
 }
 
-export async function ensureEventSchema() {
+let schemaReady = null
+
+/** Se revisa una sola vez por arranque; si falla, el próximo pedido lo vuelve a intentar. */
+export function ensureEventSchema() {
+  schemaReady ||= prepareEventSchema().catch((err) => {
+    schemaReady = null
+    throw err
+  })
+  return schemaReady
+}
+
+async function prepareEventSchema() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS event_categories (
       slug VARCHAR(80) NOT NULL PRIMARY KEY,
@@ -22,9 +33,8 @@ export async function ensureEventSchema() {
   `)
   for (const cat of EVENT_CATEGORIES) {
     await pool.query(
-      `INSERT INTO event_categories (slug, name, color, icon, sort_order)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE name = VALUES(name), color = VALUES(color), icon = VALUES(icon), sort_order = VALUES(sort_order)`,
+      `INSERT IGNORE INTO event_categories (slug, name, color, icon, sort_order)
+       VALUES (?, ?, ?, ?, ?)`,
       [cat.slug, cat.name, cat.color, cat.icon, cat.sortOrder],
     )
   }
