@@ -1,4 +1,5 @@
 import { pool } from '../config/db.js'
+import { addDailyView } from './newsPublic.model.js'
 
 const SELECT_JOIN = `n.id, n.slug, n.title, n.summary, n.body, n.published_at, n.category_id,
   n.image_url, n.is_featured, n.created_by, n.updated_by, n.created_at, n.updated_at,
@@ -18,7 +19,7 @@ const SELECT_JOIN = `n.id, n.slug, n.title, n.summary, n.body, n.published_at, n
   COALESCE(ns.useful_no_count, 0) AS useful_no_count,
   ns.last_viewed_at, ns.last_shared_at`
 
-const PUBLIC_VISIBLE_SQL = `(
+export const PUBLIC_VISIBLE_SQL = `(
   COALESCE(n.status, 'published') = 'published'
   OR (
     COALESCE(n.status, 'published') = 'scheduled'
@@ -300,6 +301,7 @@ export async function recordNewsView(newsId) {
      WHERE news_id = ?`,
     [newsId],
   )
+  await addDailyView(newsId)
 }
 
 export async function recordNewsUseful(newsId, useful) {

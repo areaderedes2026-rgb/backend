@@ -1,7 +1,9 @@
 import { Router } from 'express'
-import { body, param } from 'express-validator'
+import { body, param, query } from 'express-validator'
 import {
   listNews,
+  listNewsFeed,
+  listNewsOverview,
   getNews,
   postNews,
   putNews,
@@ -25,6 +27,23 @@ const router = Router()
 
 router.get('/', optionalAuthenticate, listNews)
 router.get('/sitemap.xml', getNewsSitemap)
+
+/** Listado público: tarjetas livianas (sin cuerpo), filtradas y paginadas en el servidor. */
+router.get(
+  '/feed',
+  [
+    query('q').optional().isString().isLength({ max: 120 }),
+    query('cat').optional().isString().isLength({ max: 130 }),
+    query('mes').optional().matches(/^\d{4}(-(0[1-9]|1[0-2]))?$/),
+    query('orden').optional().isIn(['recientes', 'antiguas']),
+    query('offset').optional().isInt({ min: 0, max: 100000 }),
+    query('limit').optional().isInt({ min: 1, max: 600 }),
+    query('sinDestacadas').optional().isIn(['0', '1']),
+    validate,
+  ],
+  listNewsFeed,
+)
+router.get('/overview', listNewsOverview)
 
 router.get('/stories', listPublicStories)
 router.get('/story-groups', authenticate, requireStaff, listAdminStories)

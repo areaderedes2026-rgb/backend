@@ -94,6 +94,12 @@ function serializeRelatedIds(input) {
   return ids.length ? JSON.stringify(ids.slice(0, 8)) : null
 }
 
+/** Quita del contenido público los nombres de usuario del panel. */
+function withoutStaffAccounts(item) {
+  const publicUser = item.createdByUser ? { fullName: item.createdByUser.fullName } : null
+  return { ...item, createdBy: null, createdByUser: publicUser, updatedBy: null, updatedByUser: null }
+}
+
 async function mapNewsWithMedia(row) {
   if (!row) return null
   const gallery = await findGalleryByNewsId(row.id)
@@ -178,14 +184,16 @@ function extraNewsFieldsFromPayload(payload) {
 export async function getAllNewsMapped({ includeUnpublished = false } = {}) {
   const rows = await findAllNews({ includeUnpublished })
   const tagMap = await findTagsByNewsIds(rows.map((row) => row.id))
-  return rows.map((row) => mapNewsRow(row, [], [], tagMap.get(Number(row.id)) || []))
+  const items = rows.map((row) => mapNewsRow(row, [], [], tagMap.get(Number(row.id)) || []))
+  return includeUnpublished ? items : items.map(withoutStaffAccounts)
 }
 
 export async function getOneNews(idOrSlug, { includeUnpublished = false } = {}) {
   const row = await findNewsByIdOrSlug(idOrSlug)
   if (!row) return null
   if (!includeUnpublished && !isPubliclyVisible(row)) return null
-  return mapNewsWithMedia(row)
+  const item = await mapNewsWithMedia(row)
+  return includeUnpublished ? item : withoutStaffAccounts(item)
 }
 
 export async function getNewsSitemapXml(siteOrigin) {

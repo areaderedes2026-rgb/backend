@@ -1,0 +1,169 @@
+import { pool } from '../config/db.js'
+import { PUBLIC_VISIBLE_SQL } from './news.model.js'
+
+const CARD_COLUMNS = `n.id, n.slug, n.title, n.summary, n.body, n.published_at, n.image_url,
+  n.is_featured, n.cover_caption, n.cover_focal, n.highlight_text,
+  c.name AS category_name, c.slug AS category_slug`
+
+/** Día calendario en Argentina (AAAA-MM-DD), sin depender de la zona horaria del servidor. */
+export function argentinaDay(date = new Date()) {
+  return new Date(date.getTime() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10)
+}
+
+let tablesReady = null
+
+/** Lecturas por día (sin datos personales) y ajustes del módulo. */
+export function ensureNewsPublicTables() {
+  if (!tablesReady) {
+    tablesReady = (async () => {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS news_views_daily (
+          news_id INT UNSIGNED NOT NULL,
+          day DATE NOT NULL,
+          views INT UNSIGNED NOT NULL DEFAULT 0,
+          PRIMARY KEY (news_id, day),
+          KEY news_views_daily_day_idx (day),
+          CONSTRAINT news_views_daily_news_fk FOREIGN KEY (news_id) REFERENCES news (id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`)
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS news_settings (
+          id TINYINT NOT NULL PRIMARY KEY,
+          content_json LONGTEXT NOT NULL,
+          updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`)
+    })().catch((err) => {
+      tablesReady = null
+      throw err
+    })
+  }
+  return tablesReady
+}
+
+export async function addDailyView(newsId) {
+  await ensureNewsPublicTables()
+  await pool.query(
+    `INSERT INTO news_views_daily (news_id, day, views) VALUES (?, ?, 1)
+     ON DUPLICATE KEY UPDATE views = views + 1`,
+    [newsId, argentinaDay()],
+  )
+}
+
+export async function readNewsSettings() {
+  await ensureNewsPublicTables()
+  const [rows] = await pool.query('SELECT content_json FROM news_settings WHERE id = 1 LIMIT 1')
+  try {
+    return JSON.parse(rows[0]?.content_json || '{}') || {}
+  } catch {
+    return {}
+  }
+}
+
+function buildWhere({ words = [], categoryId, from, to, excludeIds = [] }) {
+  const where = [PUBLIC_VISIBLE_SQL]
+  const values = []
+  for (const word of words) {
+    const like = `%${word.replace(/[\\%_]/g, '\\$&')}%`
+    where.push(`(n.title LIKE ? OR n.summary LIKE ? OR n.body LIKE ? OR c.name LIKE ? OR EXISTS (
+      SELECT 1 FROM news_tags st INNER JOIN categories sc ON sc.id = st.category_id
+      WHERE st.news_id = n.id AND sc.name LIKE ?))`)
+    values.push(like, like, like, like, like)
+  }
+  if (categoryId) {
+    where.push(`(n.category_id = ? OR EXISTS (
+      SELECT 1 FROM news_tags ct WHERE ct.news_id = n.id AND ct.category_id = ?))`)
+    values.push(categoryId, categoryId)
+  }
+  if (from && to) {
+    where.push('n.published_at >= ? AND n.published_at < ?')
+    values.push(from, to)
+  }
+  if (excludeIds.length) {
+    where.push(`n.id NOT IN (${excludeIds.map(() => '?').join(',')})`)
+    values.push(...excludeIds)
+  }
+  return { sql: where.join(' AND '), values }
+}
+
+export async function findFeed({ filters, oldestFirst = false, offset = 0, limit = 9 }) {
+  const { sql, values } = buildWhere(filters)
+  const dir = oldestFirst ? 'ASC' : 'DESC'
+  const [[count], [rows]] = await Promise.all([
+    pool.query(
+      `SELECT COUNT(*) AS total FROM news n LEFT JOIN categories c ON c.id = n.category_id WHERE ${sql}`,
+      values,
+    ),
+    pool.query(
+      `SELECT ${CARD_COLUMNS} FROM news n LEFT JOIN categories c ON c.id = n.category_id
+       WHERE ${sql} ORDER BY n.published_at ${dir}, n.id ${dir} LIMIT ? OFFSET ?`,
+      [...values, limit, offset],
+    ),
+  ])
+  return { total: Number(count[0].total), rows }
+}
+
+/** Las marcadas como destacadas primero; se completa hasta 3 con las más recientes. */
+export async function findFeatured(limit = 3) {
+  const [rows] = await pool.query(
+    `SELECT ${CARD_COLUMNS} FROM news n LEFT JOIN categories c ON c.id = n.category_id
+     WHERE ${PUBLIC_VISIBLE_SQL}
+     ORDER BY n.is_featured DESC, n.published_at DESC, n.id DESC LIMIT ?`,
+    [limit],
+  )
+  return rows
+}
+
+/**
+ * Lecturas de los últimos 30 días. Una nota publicada en ese período tiene ahí todas sus lecturas;
+ * para las anteriores se suma el registro diario.
+ */
+export async function findMostRead(limit = 4) {
+  await ensureNewsPublicTables()
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+  const [rows] = await pool.query(
+    `SELECT ${CARD_COLUMNS},
+       CASE WHEN n.published_at >= ? THEN COALESCE(ns.views_count, 0) ELSE COALESCE(d.views, 0) END AS recent_views
+     FROM news n
+     LEFT JOIN categories c ON c.id = n.category_id
+     LEFT JOIN news_stats ns ON ns.news_id = n.id
+     LEFT JOIN (
+       SELECT news_id, SUM(views) AS views FROM news_views_daily WHERE day >= ? GROUP BY news_id
+     ) d ON d.news_id = n.id
+     WHERE ${PUBLIC_VISIBLE_SQL}
+     HAVING recent_views > 0
+     ORDER BY recent_views DESC, n.published_at DESC LIMIT ?`,
+    [since, argentinaDay(since), limit],
+  )
+  return rows
+}
+
+export async function findPublishedDates() {
+  const [rows] = await pool.query(`SELECT n.published_at FROM news n WHERE ${PUBLIC_VISIBLE_SQL}`)
+  return rows.map((row) => row.published_at)
+}
+
+/** Categorías y etiquetas con al menos una nota pública. */
+export async function findUsedCategories() {
+  const [rows] = await pool.query(
+    `SELECT c.id, c.name, c.slug, c.kind, c.show_on_home, c.home_order, COUNT(u.news_id) AS total
+     FROM categories c
+     INNER JOIN (
+       SELECT n.category_id, n.id AS news_id FROM news n WHERE ${PUBLIC_VISIBLE_SQL}
+       UNION
+       SELECT nt.category_id, n.id AS news_id FROM news_tags nt
+       INNER JOIN news n ON n.id = nt.news_id WHERE ${PUBLIC_VISIBLE_SQL}
+     ) u ON u.category_id = c.id
+     GROUP BY c.id, c.name, c.slug, c.kind, c.show_on_home, c.home_order
+     ORDER BY (c.kind = 'principal') DESC, c.home_order ASC, c.name ASC`,
+  )
+  return rows
+}
+
+export async function findLatestWithPhoto(categoryId) {
+  const [rows] = await pool.query(
+    `SELECT ${CARD_COLUMNS} FROM news n LEFT JOIN categories c ON c.id = n.category_id
+     WHERE ${PUBLIC_VISIBLE_SQL} AND n.category_id = ? AND n.image_url IS NOT NULL AND n.image_url <> ''
+     ORDER BY n.published_at DESC, n.id DESC LIMIT 1`,
+    [categoryId],
+  )
+  return rows[0] ?? null
+}

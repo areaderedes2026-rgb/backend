@@ -162,6 +162,7 @@ export async function findNewsByCategoryIds(categoryIds, limit = 5) {
      FROM news n
      LEFT JOIN categories c ON c.id = n.category_id
      WHERE n.published_at <= NOW()
+       AND COALESCE(n.status, 'published') <> 'draft'
        AND n.category_id IN (${placeholders})
      ORDER BY n.published_at DESC, n.id DESC
      LIMIT ?`,
@@ -179,7 +180,9 @@ export async function findNewsByIdsOrdered(ids) {
             c.name AS category_name
      FROM news n
      LEFT JOIN categories c ON c.id = n.category_id
-     WHERE n.id IN (${placeholders})`,
+     WHERE n.id IN (${placeholders})
+       AND n.published_at <= NOW()
+       AND COALESCE(n.status, 'published') <> 'draft'`,
     list,
   )
   const byId = new Map(rows.map((r) => [Number(r.id), r]))

@@ -9,6 +9,7 @@ import {
   getNewsStatsDashboard,
   getNewsSitemapXml,
 } from '../services/news.service.js'
+import { getNewsFeed, getNewsOverview } from '../services/newsPublic.service.js'
 import { AppError } from '../utils/AppError.js'
 
 function isStaff(req) {
@@ -20,6 +21,14 @@ export const listNews = asyncHandler(async (req, res) => {
     isStaff(req) && (req.query.all === '1' || req.query.scope === 'admin')
   const items = await getAllNewsMapped({ includeUnpublished })
   res.status(200).json(items)
+})
+
+export const listNewsFeed = asyncHandler(async (req, res) => {
+  res.status(200).json(await getNewsFeed(req.query))
+})
+
+export const listNewsOverview = asyncHandler(async (_req, res) => {
+  res.status(200).json(await getNewsOverview())
 })
 
 export const getNews = asyncHandler(async (req, res) => {

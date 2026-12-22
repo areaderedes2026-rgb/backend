@@ -117,7 +117,7 @@ export async function getPublicStoryGroups() {
   const fallback = await findRecentNewsByPrincipal(5)
   return fallback.slice(0, 8).map((g) => ({
     id: `cat-${g.category.id}`,
-    title: String(g.category.name).slice(0, 12),
+    title: g.category.name,
     name: g.category.name,
     coverUrl: g.items[0]?.image_url || null,
     coverImageUrl: null,

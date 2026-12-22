@@ -6,17 +6,13 @@ import {
   ensureNewsFeaturedColumn,
   ensureNewsPublicSchema,
 } from './models/news.model.js'
-import { ensureHomeNewsCategories } from './services/news.service.js'
+import { ensureNewsPublicTables } from './models/newsPublic.model.js'
 import { ensureHomeLiveTable } from './models/homeLive.model.js'
 import { ensureNeighborhoodsTable } from './models/neighborhoods.model.js'
-import {
-  ensureCategoryTaxonomyColumns,
-  markKnownPrincipalCategories,
-} from './models/category.model.js'
-import { HOME_NEWS_CATEGORY_NAMES } from './utils/newsCategoryGuess.js'
+import { ensureCategoryTaxonomyColumns } from './models/category.model.js'
+import { ensureNewsTagsTable } from './models/newsTag.model.js'
 import { ensureNewsStoryTables } from './models/newsStory.model.js'
 import { ensureWorksTables, seedDraftWorks } from './models/works.model.js'
-import { migrateApprovedNewsTaxonomy } from './services/newsTaxonomy.service.js'
 import { ensureMapPlacesTables, seedMapPlaces } from './models/mapPlaces.model.js'
 import { ensureEventSchema } from './models/event.model.js'
 import { ensureTourismGuideTable } from './models/tourismGuide.model.js'
@@ -43,21 +39,10 @@ async function bootstrap() {
   try {
     await ensureNewsFeaturedColumn()
     await ensureNewsPublicSchema()
+    await ensureNewsPublicTables()
     console.log('Esquema news público: OK')
   } catch (err) {
     console.error('No se pudo asegurar el esquema de noticias:', err?.message || err)
-  }
-
-  try {
-    const assigned = await ensureHomeNewsCategories()
-    if (assigned.length) {
-      console.log(`Categorías de noticias inferidas: ${assigned.length}`)
-      for (const item of assigned) {
-        console.log(`  #${item.id} «${item.title}» → ${item.category}`)
-      }
-    }
-  } catch (err) {
-    console.error('No se pudieron inferir categorías de noticias:', err?.message || err)
   }
 
   try {
@@ -76,13 +61,11 @@ async function bootstrap() {
 
   try {
     await ensureCategoryTaxonomyColumns()
-    await markKnownPrincipalCategories(HOME_NEWS_CATEGORY_NAMES)
-    const tax = await migrateApprovedNewsTaxonomy()
-    console.log(
-      `Taxonomía noticias migrada: ${tax.news} notas, ${tax.moved} recategorizadas, ${tax.tagged} con etiqueta`,
-    )
+    await ensureNewsTagsTable()
+    // Solo estructura: las categorías de las notas se cambian desde el panel, nunca al arrancar.
+    console.log('Esquema categorías y etiquetas: OK')
   } catch (err) {
-    console.error('No se pudo migrar la taxonomía de noticias:', err?.message || err)
+    console.error('No se pudo asegurar el esquema de categorías:', err?.message || err)
   }
 
   try {
