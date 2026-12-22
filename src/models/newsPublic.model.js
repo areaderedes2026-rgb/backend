@@ -58,7 +58,7 @@ export async function readNewsSettings() {
   }
 }
 
-function buildWhere({ words = [], categoryId, from, to, excludeIds = [] }) {
+function buildWhere({ words = [], categoryId, mainCategoryId, from, to, excludeIds = [] }) {
   const where = [PUBLIC_VISIBLE_SQL]
   const values = []
   for (const word of words) {
@@ -72,6 +72,10 @@ function buildWhere({ words = [], categoryId, from, to, excludeIds = [] }) {
     where.push(`(n.category_id = ? OR EXISTS (
       SELECT 1 FROM news_tags ct WHERE ct.news_id = n.id AND ct.category_id = ?))`)
     values.push(categoryId, categoryId)
+  }
+  if (mainCategoryId) {
+    where.push('n.category_id = ?')
+    values.push(mainCategoryId)
   }
   if (from && to) {
     where.push('n.published_at >= ? AND n.published_at < ?')
@@ -166,4 +170,43 @@ export async function findLatestWithPhoto(categoryId) {
     [categoryId],
   )
   return rows[0] ?? null
+}
+
+/** Nota pública inmediatamente anterior o siguiente por fecha. */
+export async function findNeighbor(row, newer) {
+  const op = newer ? '>' : '<'
+  const dir = newer ? 'ASC' : 'DESC'
+  const [rows] = await pool.query(
+    `SELECT ${CARD_COLUMNS} FROM news n LEFT JOIN categories c ON c.id = n.category_id
+     WHERE ${PUBLIC_VISIBLE_SQL}
+       AND (n.published_at ${op} ? OR (n.published_at = ? AND n.id ${op} ?))
+     ORDER BY n.published_at ${dir}, n.id ${dir} LIMIT 1`,
+    [row.published_at, row.published_at, row.id],
+  )
+  return rows[0] ?? null
+}
+
+export async function findPublicByIds(ids) {
+  if (!ids.length) return []
+  const [rows] = await pool.query(
+    `SELECT ${CARD_COLUMNS} FROM news n LEFT JOIN categories c ON c.id = n.category_id
+     WHERE ${PUBLIC_VISIBLE_SQL} AND n.id IN (${ids.map(() => '?').join(',')})`,
+    ids,
+  )
+  const byId = new Map(rows.map((row) => [Number(row.id), row]))
+  return ids.map((id) => byId.get(id)).filter(Boolean)
+}
+
+/** Más etiquetas en común primero; después misma categoría y más recientes. */
+export async function findRelated({ newsId, categoryId, excludeIds, limit }) {
+  const [rows] = await pool.query(
+    `SELECT ${CARD_COLUMNS},
+       (SELECT COUNT(*) FROM news_tags a INNER JOIN news_tags b ON b.category_id = a.category_id
+        WHERE a.news_id = n.id AND b.news_id = ?) AS shared_tags
+     FROM news n LEFT JOIN categories c ON c.id = n.category_id
+     WHERE ${PUBLIC_VISIBLE_SQL} AND n.id NOT IN (${excludeIds.map(() => '?').join(',')})
+     ORDER BY shared_tags DESC, (n.category_id <=> ?) DESC, n.published_at DESC, n.id DESC LIMIT ?`,
+    [newsId, ...excludeIds, categoryId, limit],
+  )
+  return rows
 }

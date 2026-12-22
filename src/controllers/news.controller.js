@@ -9,7 +9,7 @@ import {
   getNewsStatsDashboard,
   getNewsSitemapXml,
 } from '../services/news.service.js'
-import { getNewsFeed, getNewsOverview } from '../services/newsPublic.service.js'
+import { getNewsContext, getNewsFeed, getNewsOverview } from '../services/newsPublic.service.js'
 import { AppError } from '../utils/AppError.js'
 
 function isStaff(req) {
@@ -37,6 +37,14 @@ export const getNews = asyncHandler(async (req, res) => {
     throw new AppError('Noticia no encontrada.', 404)
   }
   res.status(200).json(item)
+})
+
+export const getNewsDetailContext = asyncHandler(async (req, res) => {
+  const item = await getOneNews(req.params.idOrSlug, { includeUnpublished: isStaff(req) })
+  if (!item) {
+    throw new AppError('Noticia no encontrada.', 404)
+  }
+  res.status(200).json(await getNewsContext(item))
 })
 
 export const getNewsSitemap = asyncHandler(async (req, res) => {

@@ -50,6 +50,7 @@ export function mapNewsRow(row, galleryUrls = [], attachments = [], tags = []) {
     seoDescription: row.seo_description || '',
     relatedIds,
     category: row.category_name ?? 'General',
+    categorySlug: row.category_slug || '',
     categoryId:
       row.category_id != null ? String(row.category_id) : null,
     tags: Array.isArray(tags) ? tags : [],

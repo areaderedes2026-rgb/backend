@@ -4,6 +4,7 @@ import {
   listNews,
   listNewsFeed,
   listNewsOverview,
+  getNewsDetailContext,
   getNews,
   postNews,
   putNews,
@@ -71,6 +72,13 @@ router.get(
   optionalAuthenticate,
   [param('idOrSlug').trim().notEmpty().isLength({ max: 300 }), validate],
   getNews,
+)
+
+router.get(
+  '/:idOrSlug/context',
+  optionalAuthenticate,
+  [param('idOrSlug').trim().notEmpty().isLength({ max: 300 }), validate],
+  getNewsDetailContext,
 )
 
 router.post(

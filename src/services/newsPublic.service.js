@@ -4,7 +4,10 @@ import {
   findFeed,
   findLatestWithPhoto,
   findMostRead,
+  findNeighbor,
+  findPublicByIds,
   findPublishedDates,
+  findRelated,
   findUsedCategories,
   readNewsSettings,
 } from '../models/newsPublic.model.js'
@@ -112,6 +115,45 @@ export async function getNewsOverview() {
       total: Number(row.total),
     })),
     topics,
+    whatsappChannelUrl: safeHttpsUrl(settings.whatsappChannelUrl),
+  }
+}
+
+const MORE_COUNT = 3
+const RELATED_COUNT = 3
+
+/** Lo que acompaña a una nota: anterior y siguiente, misma categoría y relacionadas, sin repetir. */
+export async function getNewsContext(item) {
+  const newsId = Number(item.id)
+  const categoryId = item.categoryId ? Number(item.categoryId) : null
+  const row = { id: newsId, published_at: new Date(item.publishedAt) }
+  const manualIds = item.relatedIds.map(Number).filter((id) => id > 0 && id !== newsId)
+
+  const [previous, next, manual, settings] = await Promise.all([
+    findNeighbor(row, false),
+    findNeighbor(row, true),
+    findPublicByIds(manualIds.slice(0, RELATED_COUNT)),
+    readNewsSettings(),
+  ])
+  const used = [newsId, ...[previous, next, ...manual].filter(Boolean).map((n) => n.id)]
+  const more = categoryId
+    ? (await findFeed({ filters: { mainCategoryId: categoryId, excludeIds: used }, limit: MORE_COUNT })).rows
+    : []
+  const missing = RELATED_COUNT - manual.length
+  const automatic = missing
+    ? await findRelated({
+        newsId,
+        categoryId,
+        excludeIds: [...used, ...more.map((n) => n.id)],
+        limit: missing,
+      })
+    : []
+
+  return {
+    previous: previous ? toCard(previous) : null,
+    next: next ? toCard(next) : null,
+    more: more.map(toCard),
+    related: [...manual, ...automatic].map(toCard),
     whatsappChannelUrl: safeHttpsUrl(settings.whatsappChannelUrl),
   }
 }
