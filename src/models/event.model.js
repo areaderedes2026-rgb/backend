@@ -81,6 +81,7 @@ function mapEventRow(row) {
   }
 }
 
+// Las tablas pudieron crearse con cotejamientos distintos; sin igualarlos, MySQL rechaza el JOIN.
 const SELECT_EVENT = `
   SELECT
     e.id, e.slug, e.title, e.event_date, e.ends_at, e.has_time, e.place, e.summary, e.flyer_url,
@@ -89,8 +90,8 @@ const SELECT_EVENT = `
     c.name AS category_name, c.color AS category_color, c.icon AS category_icon,
     mp.lat AS place_lat, mp.lng AS place_lng, mp.name AS map_place_name
   FROM events e
-  LEFT JOIN event_categories c ON c.slug = e.category_slug
-  LEFT JOIN map_places mp ON mp.slug = e.map_place_slug
+  LEFT JOIN event_categories c ON c.slug = CONVERT(e.category_slug USING utf8mb4) COLLATE utf8mb4_unicode_ci
+  LEFT JOIN map_places mp ON mp.slug = CONVERT(e.map_place_slug USING utf8mb4) COLLATE utf8mb4_unicode_ci
 `
 
 export async function listEventCategories() {
