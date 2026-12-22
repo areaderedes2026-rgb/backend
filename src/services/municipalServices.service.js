@@ -175,7 +175,7 @@ function sanitizeContentPayload(payload) {
     finalPrimaryLabel: cleanString(payload?.finalPrimaryLabel, 80),
     finalPrimaryHref: cleanUrl(payload?.finalPrimaryHref, 2048) || '/atencion-ciudadano',
     finalSecondaryLabel: cleanString(payload?.finalSecondaryLabel, 80),
-    finalSecondaryHref: cleanUrl(payload?.finalSecondaryHref, 2048) || '/news',
+    finalSecondaryHref: cleanUrl(payload?.finalSecondaryHref, 2048) || '/noticias',
     sectionVisibility: {
       processGuide: payload?.sectionVisibility?.processGuide !== false,
       categories: payload?.sectionVisibility?.categories !== false,

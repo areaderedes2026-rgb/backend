@@ -8,6 +8,7 @@ import {
   deleteNews,
   postNewsInteraction,
   getNewsStats,
+  getNewsSitemap,
 } from '../controllers/news.controller.js'
 import {
   deleteStoryGroup,
@@ -17,12 +18,13 @@ import {
   putStoryGroup,
   putStoryOrder,
 } from '../controllers/newsStory.controller.js'
-import { authenticate, requireStaff } from '../middlewares/auth.middleware.js'
+import { authenticate, optionalAuthenticate, requireStaff } from '../middlewares/auth.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
 
 const router = Router()
 
-router.get('/', listNews)
+router.get('/', optionalAuthenticate, listNews)
+router.get('/sitemap.xml', getNewsSitemap)
 
 router.get('/stories', listPublicStories)
 router.get('/story-groups', authenticate, requireStaff, listAdminStories)
@@ -47,6 +49,7 @@ router.get('/stats/overview', authenticate, requireStaff, getNewsStats)
 
 router.get(
   '/:idOrSlug',
+  optionalAuthenticate,
   [param('idOrSlug').trim().notEmpty().isLength({ max: 300 }), validate],
   getNews,
 )
@@ -68,6 +71,17 @@ router.post(
     body('attachments.*.label').optional().isString().isLength({ max: 180 }),
     body('attachments.*.url').optional().isString().isLength({ max: 2048 }),
     body('publishedAt').optional().isISO8601(),
+    body('scheduledAt').optional({ nullable: true }).isISO8601(),
+    body('status').optional().isIn(['draft', 'scheduled', 'published']),
+    body('byline').optional({ nullable: true }).isString().isLength({ max: 180 }),
+    body('coverCaption').optional({ nullable: true }).isString().isLength({ max: 300 }),
+    body('coverCredit').optional({ nullable: true }).isString().isLength({ max: 180 }),
+    body('coverFocal').optional({ nullable: true }).isString().isLength({ max: 40 }),
+    body('highlightText').optional({ nullable: true }).isString().isLength({ max: 4000 }),
+    body('seoTitle').optional({ nullable: true }).isString().isLength({ max: 180 }),
+    body('seoDescription').optional({ nullable: true }).isString().isLength({ max: 320 }),
+    body('relatedIds').optional().isArray({ max: 8 }),
+    body('galleryItems').optional().isArray({ max: 20 }),
     body('featured').optional().isBoolean({ loose: true }),
     body('isFeatured').optional().isBoolean({ loose: true }),
     validate,
@@ -79,10 +93,10 @@ router.post(
   '/:idOrSlug/interactions',
   [
     param('idOrSlug').trim().notEmpty().isLength({ max: 300 }),
-    body('type').isIn(['view', 'share']),
+    body('type').isIn(['view', 'share', 'useful', 'not_useful']),
     body('channel')
       .optional({ nullable: true })
-      .isIn(['facebook', 'whatsapp', 'instagram', 'native', 'copy_link']),
+      .isIn(['facebook', 'whatsapp', 'instagram', 'twitter', 'native', 'copy_link']),
     validate,
   ],
   postNewsInteraction,
@@ -106,6 +120,17 @@ router.put(
     body('attachments.*.label').optional().isString().isLength({ max: 180 }),
     body('attachments.*.url').optional().isString().isLength({ max: 2048 }),
     body('publishedAt').optional().isISO8601(),
+    body('scheduledAt').optional({ nullable: true }).isISO8601(),
+    body('status').optional().isIn(['draft', 'scheduled', 'published']),
+    body('byline').optional({ nullable: true }).isString().isLength({ max: 180 }),
+    body('coverCaption').optional({ nullable: true }).isString().isLength({ max: 300 }),
+    body('coverCredit').optional({ nullable: true }).isString().isLength({ max: 180 }),
+    body('coverFocal').optional({ nullable: true }).isString().isLength({ max: 40 }),
+    body('highlightText').optional({ nullable: true }).isString().isLength({ max: 4000 }),
+    body('seoTitle').optional({ nullable: true }).isString().isLength({ max: 180 }),
+    body('seoDescription').optional({ nullable: true }).isString().isLength({ max: 320 }),
+    body('relatedIds').optional().isArray({ max: 8 }),
+    body('galleryItems').optional().isArray({ max: 20 }),
     body('featured').optional().isBoolean({ loose: true }),
     body('isFeatured').optional().isBoolean({ loose: true }),
     validate,

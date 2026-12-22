@@ -7,20 +7,40 @@ import {
   removeNews,
   recordNewsInteraction,
   getNewsStatsDashboard,
+  getNewsSitemapXml,
 } from '../services/news.service.js'
 import { AppError } from '../utils/AppError.js'
 
+function isStaff(req) {
+  return req.user && (req.user.role === 'admin' || req.user.role === 'editor')
+}
+
 export const listNews = asyncHandler(async (req, res) => {
-  const items = await getAllNewsMapped()
+  const includeUnpublished =
+    isStaff(req) && (req.query.all === '1' || req.query.scope === 'admin')
+  const items = await getAllNewsMapped({ includeUnpublished })
   res.status(200).json(items)
 })
 
 export const getNews = asyncHandler(async (req, res) => {
-  const item = await getOneNews(req.params.idOrSlug)
+  const item = await getOneNews(req.params.idOrSlug, { includeUnpublished: isStaff(req) })
   if (!item) {
     throw new AppError('Noticia no encontrada.', 404)
   }
   res.status(200).json(item)
+})
+
+export const getNewsSitemap = asyncHandler(async (req, res) => {
+  const proto = req.get('x-forwarded-proto') || req.protocol || 'https'
+  const host = req.get('x-forwarded-host') || req.get('host') || ''
+  const site =
+    process.env.PUBLIC_SITE_URL ||
+    process.env.SITE_URL ||
+    (host ? `${proto}://${host}` : 'https://www.trancas.gob.ar')
+  const xml = await getNewsSitemapXml(site)
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8')
+  res.setHeader('Cache-Control', 'public, max-age=600')
+  res.status(200).send(xml)
 })
 
 export const postNews = asyncHandler(async (req, res) => {

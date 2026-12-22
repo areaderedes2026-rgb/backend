@@ -10,9 +10,10 @@ export async function searchPublicDatabase(raw) {
   const lim = 8
 
   const [newsRows] = await pool.query(
-    `SELECT n.id, n.title, n.summary AS snippet, n.published_at
+    `SELECT n.id, n.slug, n.title, n.summary AS snippet, n.published_at
      FROM news n
      WHERE n.published_at <= NOW()
+       AND COALESCE(n.status, 'published') IN ('published', 'scheduled')
        AND (n.title LIKE ? OR n.summary LIKE ?)
      ORDER BY n.published_at DESC
      LIMIT ?`,

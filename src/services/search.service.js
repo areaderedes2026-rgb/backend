@@ -157,7 +157,7 @@ export async function runGlobalSearch(normalized) {
       id: String(r.id),
       title: String(r.title || ''),
       subtitle: excerpt(r.snippet, 140),
-      path: `/news/${r.id}`,
+      path: `/noticias/${r.id}-${r.slug || 'noticia'}`,
     })
   }
 

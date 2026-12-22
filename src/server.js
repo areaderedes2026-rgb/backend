@@ -1,7 +1,11 @@
 import 'dotenv/config'
 import { app } from './app.js'
 import { pingDb } from './config/db.js'
-import { ensureNewsAttachmentsTable, ensureNewsFeaturedColumn } from './models/news.model.js'
+import {
+  ensureNewsAttachmentsTable,
+  ensureNewsFeaturedColumn,
+  ensureNewsPublicSchema,
+} from './models/news.model.js'
 import { ensureHomeNewsCategories } from './services/news.service.js'
 import { ensureHomeLiveTable } from './models/homeLive.model.js'
 import { ensureNeighborhoodsTable } from './models/neighborhoods.model.js'
@@ -38,9 +42,10 @@ async function bootstrap() {
 
   try {
     await ensureNewsFeaturedColumn()
-    console.log('Esquema news.is_featured: OK')
+    await ensureNewsPublicSchema()
+    console.log('Esquema news público: OK')
   } catch (err) {
-    console.error('No se pudo asegurar news.is_featured:', err?.message || err)
+    console.error('No se pudo asegurar el esquema de noticias:', err?.message || err)
   }
 
   try {

@@ -5,11 +5,14 @@ import {
   createNews,
   updateNews,
   deleteNews,
-  clearOtherFeatured,
+  enforceFeaturedLimit,
   slugExists,
   findGalleryUrlsByNewsId,
+  findGalleryByNewsId,
   deleteGalleryByNewsId,
   insertGalleryImages,
+  listPublishedForSitemap,
+  recordNewsUseful,
   findAttachmentsByNewsId,
   deleteAttachmentsByNewsId,
   insertNewsAttachments,
@@ -74,9 +77,26 @@ function normalizeAttachments(input) {
   return out
 }
 
+function isPubliclyVisible(row) {
+  if (!row) return false
+  const status = row.status || 'published'
+  if (status === 'draft') return false
+  if (status === 'scheduled') {
+    const when = row.published_at ? new Date(row.published_at).getTime() : 0
+    return Number.isFinite(when) && when <= Date.now()
+  }
+  return status === 'published'
+}
+
+function serializeRelatedIds(input) {
+  if (!Array.isArray(input)) return null
+  const ids = [...new Set(input.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0))]
+  return ids.length ? JSON.stringify(ids.slice(0, 8)) : null
+}
+
 async function mapNewsWithMedia(row) {
   if (!row) return null
-  const gallery = await findGalleryUrlsByNewsId(row.id)
+  const gallery = await findGalleryByNewsId(row.id)
   const attachments = await findAttachmentsByNewsId(row.id)
   const tagMap = await findTagsByNewsIds([row.id])
   return mapNewsRow(row, gallery, attachments, tagMap.get(Number(row.id)) || [])
@@ -110,26 +130,87 @@ function normalizeGalleryUrls(input) {
   const seen = new Set()
   const out = []
   for (const u of input) {
-    if (typeof u !== 'string' || !u.trim()) continue
-    const t = u.trim()
-    if (seen.has(t)) continue
-    seen.add(t)
-    out.push(t)
+    const item =
+      typeof u === 'string'
+        ? { url: u.trim(), caption: '', credit: '' }
+        : {
+            url: String(u?.url || u?.imageUrl || '').trim(),
+            caption: String(u?.caption || '').trim().slice(0, 300),
+            credit: String(u?.credit || '').trim().slice(0, 180),
+          }
+    if (!item.url || seen.has(item.url)) continue
+    seen.add(item.url)
+    out.push(item)
     if (out.length >= MAX_GALLERY) break
   }
   return out
 }
 
-export async function getAllNewsMapped() {
-  const rows = await findAllNews()
+function normalizeStatus(value) {
+  const s = String(value || '').trim().toLowerCase()
+  if (s === 'draft' || s === 'scheduled' || s === 'published') return s
+  return 'published'
+}
+
+function extraNewsFieldsFromPayload(payload) {
+  const data = {}
+  if (payload.status !== undefined) data.status = normalizeStatus(payload.status)
+  if (payload.scheduledAt !== undefined) {
+    if (!payload.scheduledAt) data.scheduledAt = null
+    else {
+      const d = new Date(payload.scheduledAt)
+      data.scheduledAt = Number.isNaN(d.getTime()) ? null : d
+    }
+  }
+  if (payload.byline !== undefined) data.byline = String(payload.byline || '').trim().slice(0, 180)
+  if (payload.coverCaption !== undefined) data.coverCaption = String(payload.coverCaption || '').trim().slice(0, 300)
+  if (payload.coverCredit !== undefined) data.coverCredit = String(payload.coverCredit || '').trim().slice(0, 180)
+  if (payload.coverFocal !== undefined) data.coverFocal = String(payload.coverFocal || '').trim().slice(0, 40)
+  if (payload.highlightText !== undefined) data.highlightText = String(payload.highlightText || '').trim()
+  if (payload.seoTitle !== undefined) data.seoTitle = String(payload.seoTitle || '').trim().slice(0, 180)
+  if (payload.seoDescription !== undefined) {
+    data.seoDescription = String(payload.seoDescription || '').trim().slice(0, 320)
+  }
+  if (payload.relatedIds !== undefined) data.relatedIds = serializeRelatedIds(payload.relatedIds)
+  return data
+}
+
+export async function getAllNewsMapped({ includeUnpublished = false } = {}) {
+  const rows = await findAllNews({ includeUnpublished })
   const tagMap = await findTagsByNewsIds(rows.map((row) => row.id))
   return rows.map((row) => mapNewsRow(row, [], [], tagMap.get(Number(row.id)) || []))
 }
 
-export async function getOneNews(idOrSlug) {
+export async function getOneNews(idOrSlug, { includeUnpublished = false } = {}) {
   const row = await findNewsByIdOrSlug(idOrSlug)
   if (!row) return null
+  if (!includeUnpublished && !isPubliclyVisible(row)) return null
   return mapNewsWithMedia(row)
+}
+
+export async function getNewsSitemapXml(siteOrigin) {
+  const origin = String(siteOrigin || '').replace(/\/$/, '') || 'https://trancas.gob.ar'
+  const rows = await listPublishedForSitemap()
+  const urls = rows
+    .map((row) => {
+      const slug = row.slug || 'noticia'
+      const loc = `${origin}/noticias/${row.id}-${slug}`
+      const lastmod = new Date(row.updated_at || row.published_at || Date.now()).toISOString()
+      return `  <url>
+    <loc>${loc}</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>weekly</changefreq>
+  </url>`
+    })
+    .join('\n')
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${origin}/noticias</loc>
+    <changefreq>daily</changefreq>
+  </url>
+${urls}
+</urlset>`
 }
 
 async function ensureUniqueSlug(base, excludeId = null) {
@@ -164,6 +245,12 @@ export async function createNewsRecord(payload, createdBy) {
 
   const categoryId = await resolveCategoryIdOrDefault(payload)
 
+  const extras = extraNewsFieldsFromPayload({
+    ...payload,
+    status: payload.status ?? 'published',
+  })
+  const galleryInput = payload.galleryItems ?? payload.galleryUrls
+
   const row = await createNews({
     slug,
     title,
@@ -174,9 +261,10 @@ export async function createNewsRecord(payload, createdBy) {
     imageUrl: payload.imageUrl ?? null,
     isFeatured: asBool(payload.featured ?? payload.isFeatured),
     createdBy,
+    ...extras,
   })
 
-  const gallery = normalizeGalleryUrls(payload.galleryUrls)
+  const gallery = normalizeGalleryUrls(galleryInput)
   if (gallery.length) {
     await insertGalleryImages(row.id, gallery)
   }
@@ -231,16 +319,19 @@ export async function updateNewsRecord(id, payload, updatedBy) {
   if (payload.featured !== undefined || payload.isFeatured !== undefined) {
     data.isFeatured = asBool(payload.featured ?? payload.isFeatured) ? 1 : 0
   }
+  Object.assign(data, extraNewsFieldsFromPayload(payload))
 
   const row = await updateNews(Number(id), data, updatedBy ?? null)
   if (data.isFeatured === 1 && row) {
-    await clearOtherFeatured(row.id)
+    await enforceFeaturedLimit(row.id)
   }
 
-  if (payload.galleryUrls !== undefined) {
+  const galleryPayload = payload.galleryItems ?? payload.galleryUrls
+  if (galleryPayload !== undefined) {
     const prev = await findGalleryUrlsByNewsId(Number(id))
-    const next = normalizeGalleryUrls(payload.galleryUrls)
-    const removed = prev.filter((u) => !next.includes(u))
+    const next = normalizeGalleryUrls(galleryPayload)
+    const nextUrls = next.map((item) => item.url)
+    const removed = prev.filter((u) => !nextUrls.includes(u))
     await deleteManagedFilesByUrls(removed)
     await deleteGalleryByNewsId(Number(id))
     await insertGalleryImages(Number(id), next)
@@ -260,6 +351,8 @@ export async function recordNewsInteraction(idOrSlug, type, channel = null) {
     await recordNewsView(row.id)
   } else if (type === 'share' && channel) {
     await recordNewsShare(row.id, channel)
+  } else if (type === 'useful' || type === 'not_useful') {
+    await recordNewsUseful(row.id, type === 'useful')
   }
   const fresh = await findNewsById(row.id)
   return mapNewsWithMedia(fresh)

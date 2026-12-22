@@ -2,6 +2,8 @@ import { pool } from '../config/db.js'
 
 const SELECT_JOIN = `n.id, n.slug, n.title, n.summary, n.body, n.published_at, n.category_id,
   n.image_url, n.is_featured, n.created_by, n.updated_by, n.created_at, n.updated_at,
+  n.status, n.scheduled_at, n.byline, n.cover_caption, n.cover_credit, n.cover_focal,
+  n.highlight_text, n.seo_title, n.seo_description, n.related_ids,
   c.name AS category_name, c.slug AS category_slug,
   creator.username AS creator_username, creator.full_name AS creator_full_name,
   editor.username AS editor_username, editor.full_name AS editor_full_name,
@@ -9,11 +11,24 @@ const SELECT_JOIN = `n.id, n.slug, n.title, n.summary, n.body, n.published_at, n
   COALESCE(ns.share_facebook_count, 0) AS share_facebook_count,
   COALESCE(ns.share_whatsapp_count, 0) AS share_whatsapp_count,
   COALESCE(ns.share_instagram_count, 0) AS share_instagram_count,
+  COALESCE(ns.share_twitter_count, 0) AS share_twitter_count,
   COALESCE(ns.share_native_count, 0) AS share_native_count,
   COALESCE(ns.share_copy_link_count, 0) AS share_copy_link_count,
+  COALESCE(ns.useful_yes_count, 0) AS useful_yes_count,
+  COALESCE(ns.useful_no_count, 0) AS useful_no_count,
   ns.last_viewed_at, ns.last_shared_at`
 
-export async function findAllNews() {
+const PUBLIC_VISIBLE_SQL = `(
+  COALESCE(n.status, 'published') = 'published'
+  OR (
+    COALESCE(n.status, 'published') = 'scheduled'
+    AND n.published_at IS NOT NULL
+    AND n.published_at <= CURRENT_TIMESTAMP(3)
+  )
+)`
+
+export async function findAllNews({ includeUnpublished = false } = {}) {
+  const where = includeUnpublished ? '' : `WHERE ${PUBLIC_VISIBLE_SQL}`
   const [rows] = await pool.query(
     `SELECT ${SELECT_JOIN}
      FROM news n
@@ -21,6 +36,7 @@ export async function findAllNews() {
      LEFT JOIN users creator ON creator.id = n.created_by
      LEFT JOIN users editor ON editor.id = n.updated_by
      LEFT JOIN news_stats ns ON ns.news_id = n.id
+     ${where}
      ORDER BY n.published_at DESC, n.id DESC`,
   )
   return rows
@@ -96,11 +112,24 @@ export async function createNews({
   imageUrl,
   isFeatured = false,
   createdBy,
+  status = 'published',
+  scheduledAt = null,
+  byline = null,
+  coverCaption = null,
+  coverCredit = null,
+  coverFocal = null,
+  highlightText = null,
+  seoTitle = null,
+  seoDescription = null,
+  relatedIds = null,
 }) {
   const featured = isFeatured ? 1 : 0
   const [result] = await pool.query(
-    `INSERT INTO news (slug, title, summary, body, published_at, category_id, image_url, is_featured, created_by, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO news (
+      slug, title, summary, body, published_at, category_id, image_url, is_featured,
+      created_by, updated_by, status, scheduled_at, byline, cover_caption, cover_credit,
+      cover_focal, highlight_text, seo_title, seo_description, related_ids
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       slug,
       title,
@@ -112,27 +141,144 @@ export async function createNews({
       featured,
       createdBy ?? null,
       createdBy ?? null,
+      status || 'published',
+      scheduledAt,
+      byline,
+      coverCaption,
+      coverCredit,
+      coverFocal,
+      highlightText,
+      seoTitle,
+      seoDescription,
+      relatedIds,
     ],
   )
   if (featured) {
-    await clearOtherFeatured(result.insertId)
+    await enforceFeaturedLimit(result.insertId)
   }
   return findNewsById(result.insertId)
 }
 
 export async function clearOtherFeatured(keepId) {
-  await pool.query('UPDATE news SET is_featured = 0 WHERE id != ?', [keepId])
+  await enforceFeaturedLimit(keepId)
+}
+
+const MAX_FEATURED = 3
+
+export async function enforceFeaturedLimit(keepId) {
+  const [rows] = await pool.query(
+    `SELECT id FROM news
+     WHERE is_featured = 1 AND id != ?
+     ORDER BY published_at DESC, id DESC`,
+    [keepId],
+  )
+  if (rows.length < MAX_FEATURED) return
+  const extra = rows.slice(MAX_FEATURED - 1).map((r) => r.id)
+  if (!extra.length) return
+  await pool.query(
+    `UPDATE news SET is_featured = 0 WHERE id IN (${extra.map(() => '?').join(',')})`,
+    extra,
+  )
+}
+
+async function columnExists(table, column) {
+  const [cols] = await pool.query(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column],
+  )
+  return cols.length > 0
+}
+
+async function addColumnIfMissing(table, column, ddl) {
+  if (await columnExists(table, column)) return
+  await pool.query(`ALTER TABLE ${table} ADD COLUMN ${ddl}`)
 }
 
 export async function ensureNewsFeaturedColumn() {
-  const [cols] = await pool.query(
-    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'news' AND COLUMN_NAME = 'is_featured'`,
+  await addColumnIfMissing(
+    'news',
+    'is_featured',
+    'is_featured TINYINT(1) NOT NULL DEFAULT 0 AFTER image_url',
   )
-  if (cols.length) return
-  await pool.query(
-    `ALTER TABLE news
-     ADD COLUMN is_featured TINYINT(1) NOT NULL DEFAULT 0 AFTER image_url`,
+}
+
+export async function ensureNewsPublicSchema() {
+  await ensureNewsFeaturedColumn()
+  await addColumnIfMissing(
+    'news',
+    'status',
+    "status VARCHAR(20) NOT NULL DEFAULT 'published' AFTER is_featured",
+  )
+  await addColumnIfMissing(
+    'news',
+    'scheduled_at',
+    'scheduled_at DATETIME(3) NULL AFTER status',
+  )
+  await addColumnIfMissing(
+    'news',
+    'byline',
+    'byline VARCHAR(180) NULL AFTER scheduled_at',
+  )
+  await addColumnIfMissing(
+    'news',
+    'cover_caption',
+    'cover_caption VARCHAR(300) NULL AFTER byline',
+  )
+  await addColumnIfMissing(
+    'news',
+    'cover_credit',
+    'cover_credit VARCHAR(180) NULL AFTER cover_caption',
+  )
+  await addColumnIfMissing(
+    'news',
+    'cover_focal',
+    'cover_focal VARCHAR(40) NULL AFTER cover_credit',
+  )
+  await addColumnIfMissing(
+    'news',
+    'highlight_text',
+    'highlight_text TEXT NULL AFTER cover_focal',
+  )
+  await addColumnIfMissing(
+    'news',
+    'seo_title',
+    'seo_title VARCHAR(180) NULL AFTER highlight_text',
+  )
+  await addColumnIfMissing(
+    'news',
+    'seo_description',
+    'seo_description VARCHAR(320) NULL AFTER seo_title',
+  )
+  await addColumnIfMissing(
+    'news',
+    'related_ids',
+    'related_ids JSON NULL AFTER seo_description',
+  )
+  await addColumnIfMissing(
+    'news_stats',
+    'share_twitter_count',
+    'share_twitter_count INT UNSIGNED NOT NULL DEFAULT 0 AFTER share_instagram_count',
+  )
+  await addColumnIfMissing(
+    'news_stats',
+    'useful_yes_count',
+    'useful_yes_count INT UNSIGNED NOT NULL DEFAULT 0 AFTER share_copy_link_count',
+  )
+  await addColumnIfMissing(
+    'news_stats',
+    'useful_no_count',
+    'useful_no_count INT UNSIGNED NOT NULL DEFAULT 0 AFTER useful_yes_count',
+  )
+  await addColumnIfMissing(
+    'news_images',
+    'caption',
+    'caption VARCHAR(300) NULL AFTER image_url',
+  )
+  await addColumnIfMissing(
+    'news_images',
+    'credit',
+    'credit VARCHAR(180) NULL AFTER caption',
   )
 }
 
@@ -156,11 +302,21 @@ export async function recordNewsView(newsId) {
   )
 }
 
+export async function recordNewsUseful(newsId, useful) {
+  await ensureNewsStats(newsId)
+  const col = useful ? 'useful_yes_count' : 'useful_no_count'
+  await pool.query(
+    `UPDATE news_stats SET ${col} = ${col} + 1 WHERE news_id = ?`,
+    [newsId],
+  )
+}
+
 export async function recordNewsShare(newsId, channel) {
   const channelMap = {
     facebook: 'share_facebook_count',
     whatsapp: 'share_whatsapp_count',
     instagram: 'share_instagram_count',
+    twitter: 'share_twitter_count',
     native: 'share_native_count',
     copy_link: 'share_copy_link_count',
   }
@@ -181,12 +337,15 @@ export async function getNewsStatsOverview() {
     `SELECT
       COUNT(*) AS total_news,
       COALESCE(SUM(ns.views_count), 0) AS total_views,
-      COALESCE(SUM(ns.share_facebook_count + ns.share_whatsapp_count + ns.share_instagram_count + ns.share_native_count + ns.share_copy_link_count), 0) AS total_shares,
+      COALESCE(SUM(ns.share_facebook_count + ns.share_whatsapp_count + ns.share_instagram_count + COALESCE(ns.share_twitter_count, 0) + ns.share_native_count + ns.share_copy_link_count), 0) AS total_shares,
       COALESCE(SUM(ns.share_facebook_count), 0) AS total_facebook,
       COALESCE(SUM(ns.share_whatsapp_count), 0) AS total_whatsapp,
       COALESCE(SUM(ns.share_instagram_count), 0) AS total_instagram,
+      COALESCE(SUM(ns.share_twitter_count), 0) AS total_twitter,
       COALESCE(SUM(ns.share_native_count), 0) AS total_native,
-      COALESCE(SUM(ns.share_copy_link_count), 0) AS total_copy_link
+      COALESCE(SUM(ns.share_copy_link_count), 0) AS total_copy_link,
+      COALESCE(SUM(ns.useful_yes_count), 0) AS total_useful_yes,
+      COALESCE(SUM(ns.useful_no_count), 0) AS total_useful_no
      FROM news n
      LEFT JOIN news_stats ns ON ns.news_id = n.id`,
   )
@@ -204,7 +363,7 @@ export async function getNewsStatsOverview() {
       n.id,
       n.title,
       n.slug,
-      COALESCE(ns.share_facebook_count + ns.share_whatsapp_count + ns.share_instagram_count + ns.share_native_count + ns.share_copy_link_count, 0) AS shares_count
+      COALESCE(ns.share_facebook_count + ns.share_whatsapp_count + ns.share_instagram_count + COALESCE(ns.share_twitter_count, 0) + ns.share_native_count + ns.share_copy_link_count, 0) AS shares_count
      FROM news n
      LEFT JOIN news_stats ns ON ns.news_id = n.id
      ORDER BY shares_count DESC, n.id DESC
@@ -231,6 +390,16 @@ export async function updateNews(id, data, updatedBy = null) {
     categoryId: 'category_id',
     imageUrl: 'image_url',
     isFeatured: 'is_featured',
+    status: 'status',
+    scheduledAt: 'scheduled_at',
+    byline: 'byline',
+    coverCaption: 'cover_caption',
+    coverCredit: 'cover_credit',
+    coverFocal: 'cover_focal',
+    highlightText: 'highlight_text',
+    seoTitle: 'seo_title',
+    seoDescription: 'seo_description',
+    relatedIds: 'related_ids',
   }
 
   for (const [key, col] of Object.entries(map)) {
@@ -257,12 +426,33 @@ export async function deleteNews(id) {
   return result.affectedRows > 0
 }
 
+export async function findGalleryByNewsId(newsId) {
+  try {
+    const [rows] = await pool.query(
+      `SELECT image_url, caption, credit FROM news_images WHERE news_id = ? ORDER BY sort_order ASC, id ASC`,
+      [newsId],
+    )
+    return rows.map((r) => ({
+      url: r.image_url,
+      caption: r.caption || '',
+      credit: r.credit || '',
+    }))
+  } catch {
+    const [rows] = await pool.query(
+      `SELECT image_url FROM news_images WHERE news_id = ? ORDER BY sort_order ASC, id ASC`,
+      [newsId],
+    )
+    return rows.map((r) => ({
+      url: r.image_url,
+      caption: '',
+      credit: '',
+    }))
+  }
+}
+
 export async function findGalleryUrlsByNewsId(newsId) {
-  const [rows] = await pool.query(
-    `SELECT image_url FROM news_images WHERE news_id = ? ORDER BY sort_order ASC, id ASC`,
-    [newsId],
-  )
-  return rows.map((r) => r.image_url)
+  const items = await findGalleryByNewsId(newsId)
+  return items.map((item) => item.url)
 }
 
 export async function deleteGalleryByNewsId(newsId) {
@@ -271,11 +461,24 @@ export async function deleteGalleryByNewsId(newsId) {
 
 export async function insertGalleryImages(newsId, urls) {
   if (!urls?.length) return
-  const list = urls.filter((u) => typeof u === 'string' && u.trim())
+  const list = urls
+    .map((item) => {
+      if (typeof item === 'string') {
+        return { url: item.trim(), caption: '', credit: '' }
+      }
+      const url = String(item?.url || item?.imageUrl || '').trim()
+      if (!url) return null
+      return {
+        url,
+        caption: String(item?.caption || '').trim().slice(0, 300),
+        credit: String(item?.credit || '').trim().slice(0, 180),
+      }
+    })
+    .filter(Boolean)
   for (let i = 0; i < list.length; i += 1) {
     await pool.query(
-      `INSERT INTO news_images (news_id, image_url, sort_order) VALUES (?, ?, ?)`,
-      [newsId, list[i].trim(), i],
+      `INSERT INTO news_images (news_id, image_url, caption, credit, sort_order) VALUES (?, ?, ?, ?, ?)`,
+      [newsId, list[i].url, list[i].caption, list[i].credit, i],
     )
   }
 }
@@ -363,6 +566,16 @@ export async function listNewsForTaxonomy() {
 
 export async function setNewsCategoryId(newsId, categoryId) {
   await pool.query('UPDATE news SET category_id = ? WHERE id = ?', [categoryId, newsId])
+}
+
+export async function listPublishedForSitemap() {
+  const [rows] = await pool.query(
+    `SELECT n.id, n.slug, n.title, n.published_at, n.updated_at, n.image_url
+     FROM news n
+     WHERE ${PUBLIC_VISIBLE_SQL}
+     ORDER BY n.published_at DESC, n.id DESC`,
+  )
+  return rows
 }
 
 export async function slugExists(slug, excludeId = null) {
