@@ -69,6 +69,20 @@ function sanitizeNeighborhood(raw, index) {
       })
       .filter(Boolean)
       .slice(0, 20),
+    info: (Array.isArray(raw?.info) ? raw.info : [])
+      .map((item, idx) => {
+        const title = cleanText(item?.title, 100)
+        if (!title) return null
+        return {
+          id: cleanText(item?.id, 60) || `info-${idx + 1}`,
+          icon: cleanText(item?.icon, 30) || 'info',
+          title,
+          detail: cleanText(item?.detail, 300),
+          link: cleanText(item?.link, 300),
+        }
+      })
+      .filter(Boolean)
+      .slice(0, 12),
   }
 }
 
