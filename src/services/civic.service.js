@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { AppError } from '../utils/AppError.js'
 import { isMailConfigured, sendMail, escapeHtml } from '../utils/mail.js'
+import { getNeighborhoodsContent } from './neighborhoods.service.js'
 import { REPORT_STATUSES } from '../data/reportCategories.js'
 import {
   addVote,
@@ -21,13 +22,6 @@ import {
   updateReportRow,
   upsertReportCategory,
 } from '../models/civic.model.js'
-
-const DEFAULT_HOODS = [
-  { id: 'centro', lat: -26.2308, lng: -65.2805 },
-  { id: 'alto-el-milagro', lat: -26.2218, lng: -65.2742 },
-  { id: 'villa-vieja', lat: -26.2374, lng: -65.2891 },
-  { id: 'benjamin-paz', lat: -26.3706, lng: -65.3212 },
-]
 
 const STATUS_LABEL = {
   received: 'Recibido',
@@ -55,17 +49,24 @@ function haversineKm(aLat, aLng, bLat, bLng) {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)))
 }
 
-function resolveNeighborhood(lat, lng) {
+/** Más lejos, el punto puede ser de un barrio que no está cargado: mejor no adivinar. */
+const HOOD_KM = 0.7
+
+/** El barrio elegido (vacío si no está en la lista) o, si no se informó, el más cercano al punto. */
+async function resolveNeighborhood(chosen, lat, lng) {
+  if (chosen === '') return ''
+  const { neighborhoods = [] } = await getNeighborhoodsContent()
+  if (neighborhoods.some((h) => h.id === chosen)) return chosen
   let best = null
   let bestKm = Infinity
-  for (const h of DEFAULT_HOODS) {
+  for (const h of neighborhoods) {
     const km = haversineKm(lat, lng, h.lat, h.lng)
     if (km < bestKm) {
       bestKm = km
       best = h.id
     }
   }
-  return bestKm <= 4 ? best : ''
+  return bestKm <= HOOD_KM ? best : ''
 }
 
 function slugify(value) {
@@ -200,7 +201,7 @@ export async function submitReport(req) {
   if (!cat) throw new AppError('Elegí una categoría válida.', 400)
 
   const photos = Array.isArray(body.photos) ? body.photos.map(String).filter(Boolean).slice(0, 3) : []
-  const neighborhoodId = String(body.neighborhoodId || '').trim() || resolveNeighborhood(lat, lng)
+  const neighborhoodId = await resolveNeighborhood(body.neighborhoodId, lat, lng)
 
   if (body.consent !== true && body.consent !== 'true') {
     throw new AppError('Necesitamos tu consentimiento para usar los datos.', 400)

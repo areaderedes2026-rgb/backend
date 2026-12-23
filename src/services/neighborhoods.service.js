@@ -2,6 +2,7 @@ import {
   getNeighborhoodsContentRow,
   upsertNeighborhoodsContentRow,
 } from '../models/neighborhoods.model.js'
+import { AppError } from '../utils/AppError.js'
 import { assertOptimisticLock } from '../utils/concurrency.js'
 
 function cleanText(value, maxLen = 0) {
@@ -34,7 +35,7 @@ function slugify(value) {
 
 function mapDays(raw) {
   if (!Array.isArray(raw)) return []
-  return [...new Set(raw.map((d) => Number(d)).filter((d) => d >= 0 && d <= 6))]
+  return [...new Set(raw.filter((d) => /^[0-6]$/.test(String(d))).map(Number))]
 }
 
 function sanitizeNeighborhood(raw, index) {
@@ -92,10 +93,12 @@ function sanitizeWork(raw, index) {
 
 function sanitizePayload(payload) {
   return {
-    neighborhoods: (Array.isArray(payload?.neighborhoods) ? payload.neighborhoods : [])
-      .map((item, idx) => sanitizeNeighborhood(item, idx))
-      .filter(Boolean)
-      .slice(0, 80),
+    neighborhoods: withUniqueIds(
+      payload.neighborhoods
+        .map((item, idx) => sanitizeNeighborhood(item, idx))
+        .filter(Boolean)
+        .slice(0, 80),
+    ),
     works: (Array.isArray(payload?.works) ? payload.works : [])
       .map((item, idx) => sanitizeWork(item, idx))
       .filter(Boolean)
@@ -116,11 +119,50 @@ function sanitizePayload(payload) {
   }
 }
 
+/** Las fechas de los avisos se cargan en hora de Trancas, sin zona. */
+const alertTime = (value) =>
+  new Date(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? `${value}:00-03:00` : value).getTime()
+
+function assertValid(payload) {
+  if (!Array.isArray(payload?.neighborhoods)) throw new AppError('Falta la lista de barrios.', 400)
+  const seen = new Set()
+  for (const raw of payload.neighborhoods) {
+    const name = cleanText(raw?.name, 80)
+    if (!name) throw new AppError('Todos los barrios necesitan un nombre.', 400)
+    const key = slugify(name)
+    if (seen.has(key)) throw new AppError(`Ya hay un barrio llamado «${name}».`, 400)
+    seen.add(key)
+    const lat = Number(raw.lat)
+    const lng = Number(raw.lng)
+    if (!lat || !lng || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      throw new AppError(`Marcá en el mapa dónde queda «${name}».`, 400)
+    }
+    for (const alert of Array.isArray(raw.alerts) ? raw.alerts : []) {
+      if (!alert?.startAt || !alert?.endAt) continue
+      if (alertTime(alert.endAt) < alertTime(alert.startAt)) {
+        throw new AppError(`El aviso «${cleanText(alert.title, 140)}» termina antes de empezar.`, 400)
+      }
+    }
+  }
+}
+
+/** Cada barrio conserva un identificador único: obras y reportes lo usan para vincularse. */
+function withUniqueIds(list) {
+  const used = new Set()
+  return list.map((item) => {
+    let id = item.id
+    for (let n = 2; used.has(id); n += 1) id = `${item.id.slice(0, 56)}-${n}`
+    used.add(id)
+    return id === item.id ? item : { ...item, id, slug: id }
+  })
+}
+
 export async function getNeighborhoodsContent() {
-  return getNeighborhoodsContentRow() || {}
+  return (await getNeighborhoodsContentRow()) || {}
 }
 
 export async function saveNeighborhoodsContent(payload) {
+  assertValid(payload)
   const current = await getNeighborhoodsContentRow()
   assertOptimisticLock(
     payload?.expectedUpdatedAt,
