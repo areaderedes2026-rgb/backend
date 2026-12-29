@@ -1,115 +1,52 @@
+import * as civic from '../services/civic.service.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { uploadNewsImageBuffer } from '../utils/fileStorage.js'
-import {
-  adminCategories,
-  adminCreatePoll,
-  adminGetReport,
-  adminListPolls,
-  adminListReports,
-  adminNewCount,
-  adminPatchReport,
-  adminSaveCategory,
-  adminUpdatePoll,
-  getPublicCivicHome,
-  getPublicPollsArchive,
-  reportsToCsv,
-  submitReport,
-  trackReport,
-  votePoll,
-} from '../services/civic.service.js'
 
-export const getCivicHomeCtrl = asyncHandler(async (_req, res) => {
-  const data = await getPublicCivicHome()
-  res.status(200).json({ ok: true, ...data })
+/** Responde `{ ok: true, ...datos }`. */
+const send = (task, status = 200) => asyncHandler(async (req, res) => res.status(status).json({ ok: true, ...(await task(req)) }))
+
+export const getHome = send((req) => civic.getPublicCivicHome(req))
+export const getPolls = send((req) => civic.getPublicPolls(req))
+export const getReport = send(async (req) => ({ report: await civic.trackReport(req.params.code) }))
+export const postReport = send((req) => civic.submitReport(req), 201)
+
+export const postVote = asyncHandler(async (req, res) => {
+  const { repeated, poll } = await civic.votePoll(req)
+  if (repeated) res.status(409).json({ ok: false, error: 'Ya habías votado en esta encuesta.', poll })
+  else res.status(200).json({ ok: true, poll })
 })
 
-export const getCivicPollsCtrl = asyncHandler(async (_req, res) => {
-  const data = await getPublicPollsArchive()
-  res.status(200).json({ ok: true, ...data })
-})
-
-export const postCivicReportCtrl = asyncHandler(async (req, res) => {
-  const data = await submitReport(req)
-  res.status(201).json({ ok: true, ...data })
-})
-
-export const getCivicReportCtrl = asyncHandler(async (req, res) => {
-  const report = await trackReport(req.params.code)
-  res.status(200).json({ ok: true, report })
-})
-
-export const postCivicVoteCtrl = asyncHandler(async (req, res) => {
-  const poll = await votePoll(req)
-  res.status(200).json({ ok: true, poll })
-})
-
-export const postCivicPhotoCtrl = asyncHandler(async (req, res) => {
-  const file = req.file
-  if (!file?.buffer) {
+export const postPhoto = asyncHandler(async (req, res) => {
+  if (!req.file?.buffer) {
     res.status(400).json({ ok: false, error: 'No se recibió ninguna foto.' })
     return
   }
-  if (file.size > 3.5 * 1024 * 1024) {
-    res.status(400).json({ ok: false, error: 'La foto supera el peso permitido (3,5 MB).' })
-    return
-  }
-  const url = await uploadNewsImageBuffer(file.buffer, { kind: 'gallery' })
-  res.status(201).json({ ok: true, url })
+  res.status(201).json({ ok: true, url: await uploadNewsImageBuffer(req.file.buffer, { kind: 'gallery' }) })
 })
 
-export const adminReportsCtrl = asyncHandler(async (req, res) => {
-  const reports = await adminListReports({
-    status: req.query.status,
-    categorySlug: req.query.categorySlug,
-    neighborhoodId: req.query.neighborhoodId,
-    from: req.query.from,
-    to: req.query.to,
-  })
-  if (req.query.format === 'csv') {
+export const adminReports = asyncHandler(async (req, res) => {
+  const { status, categorySlug, neighborhoodId, format } = req.query
+  const filters = { status, categorySlug, neighborhoodId }
+  if (format === 'csv') {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-    res.setHeader('Content-Disposition', 'attachment; filename="reportes-ciudadanos.csv"')
-    res.status(200).send(reportsToCsv(reports))
+    res.setHeader('Content-Disposition', 'attachment; filename="reportes.csv"')
+    res.send(await civic.reportsCsv(filters))
     return
   }
-  res.status(200).json({ ok: true, reports })
+  res.json({ ok: true, reports: await civic.adminListReports(filters) })
 })
+export const adminReport = send(async (req) => ({ report: await civic.adminGetReport(req.params.id) }))
+export const patchReport = send((req) => civic.adminUpdateReport(req.params.id, req.body))
+export const removeReport = send((req) => civic.adminDeleteReport(req.params.id))
+export const adminNewCount = send(() => civic.adminNewCount())
 
-export const adminReportCtrl = asyncHandler(async (req, res) => {
-  const report = await adminGetReport(req.params.id)
-  res.status(200).json({ ok: true, report })
-})
+export const adminCategories = send(async () => ({ categories: await civic.adminCategories() }))
+export const postCategory = send(async (req) => ({ category: await civic.adminCreateCategory(req.body) }), 201)
+export const putCategory = send(async (req) => ({ category: await civic.adminUpdateCategory(req.params.slug, req.body) }))
+export const removeCategory = send((req) => civic.adminDeleteCategory(req.params.slug))
+export const orderCategories = send(async (req) => ({ categories: await civic.adminOrderCategories(req.body?.ids) }))
 
-export const patchAdminReportCtrl = asyncHandler(async (req, res) => {
-  const data = await adminPatchReport(req.params.id, req.body || {})
-  res.status(200).json({ ok: true, ...data })
-})
-
-export const adminCategoriesCtrl = asyncHandler(async (_req, res) => {
-  const categories = await adminCategories()
-  res.status(200).json({ ok: true, categories })
-})
-
-export const putAdminCategoryCtrl = asyncHandler(async (req, res) => {
-  const category = await adminSaveCategory(req.body || {})
-  res.status(200).json({ ok: true, category })
-})
-
-export const adminPollsCtrl = asyncHandler(async (_req, res) => {
-  const polls = await adminListPolls()
-  res.status(200).json({ ok: true, polls })
-})
-
-export const postAdminPollCtrl = asyncHandler(async (req, res) => {
-  const poll = await adminCreatePoll(req.body || {})
-  res.status(201).json({ ok: true, poll })
-})
-
-export const putAdminPollCtrl = asyncHandler(async (req, res) => {
-  const poll = await adminUpdatePoll(req.params.id, req.body || {})
-  res.status(200).json({ ok: true, poll })
-})
-
-export const adminNewCountCtrl = asyncHandler(async (_req, res) => {
-  const data = await adminNewCount()
-  res.status(200).json({ ok: true, ...data })
-})
+export const adminPolls = send(async () => ({ polls: await civic.adminListPolls() }))
+export const postPoll = send(async (req) => ({ poll: await civic.adminCreatePoll(req.body) }), 201)
+export const putPoll = send(async (req) => ({ poll: await civic.adminUpdatePoll(req.params.id, req.body) }))
+export const removePoll = send((req) => civic.adminDeletePoll(req.params.id))

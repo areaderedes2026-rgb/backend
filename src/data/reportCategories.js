@@ -9,11 +9,13 @@ export const REPORT_CATEGORY_SEED = [
   { slug: 'otro', name: 'Otro', icon: 'dot', area: 'Atención al vecino', sortOrder: 80 },
 ]
 
-export const REPORT_STATUSES = [
-  'received',
-  'review',
-  'assigned',
-  'in_progress',
-  'resolved',
-  'dismissed',
-]
+export const REPORT_ICONS = ['cone', 'light', 'trash', 'tree', 'drop', 'sign', 'paw', 'dot']
+
+export const REPORT_STATUS_LABELS = {
+  received: 'Recibido',
+  review: 'En revisión',
+  assigned: 'Asignado',
+  in_progress: 'En proceso',
+  resolved: 'Resuelto',
+  dismissed: 'No corresponde',
+}

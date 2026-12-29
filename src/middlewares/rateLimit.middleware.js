@@ -12,13 +12,15 @@ function clientKey(req) {
 export function createRateLimiter({
   windowMs = 60_000,
   max = 20,
+  /** Quién pide. Por defecto, la dirección que ve el servidor. */
+  keyOf = clientKey,
   message = 'Demasiadas solicitudes. Intentá nuevamente en unos minutos.',
 } = {}) {
   const safeWindow = Math.max(1_000, Number(windowMs) || 60_000)
   const safeMax = Math.max(1, Number(max) || 20)
 
   return function rateLimiter(req, res, next) {
-    const key = clientKey(req)
+    const key = keyOf(req)
     const current = buckets.get(key)
     const now = nowMs()
 
