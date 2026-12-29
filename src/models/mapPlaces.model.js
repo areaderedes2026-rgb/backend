@@ -12,7 +12,18 @@ function parseJson(value, fallback) {
   }
 }
 
-export async function ensureMapPlacesTables() {
+let ready = null
+
+/** Crea o completa las tablas una sola vez por arranque. */
+export function ensureMapPlacesTables() {
+  ready ??= prepareTables().catch((error) => {
+    ready = null
+    throw error
+  })
+  return ready
+}
+
+async function prepareTables() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS map_categories (
       id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -45,19 +56,47 @@ export async function ensureMapPlacesTables() {
       updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
     )
   `)
+  const [columns] = await pool.query(`SHOW COLUMNS FROM map_places LIKE 'needs_review'`)
+  if (!columns.length) {
+    await pool.query(`ALTER TABLE map_places ADD COLUMN needs_review TINYINT(1) NOT NULL DEFAULT 0 AFTER is_visible`)
+    await markSeededPlaces()
+  }
 }
 
+/** Los lugares de fábrica se ubicaron a ojo y con horarios supuestos: quedan «por revisar». */
+async function markSeededPlaces() {
+  const [rows] = await pool.query(`SELECT id, slug, lat, lng FROM map_places`)
+  const seeds = new Map(MAP_PLACE_SEED.map((place) => [place.slug, place]))
+  const ids = rows
+    .filter((row) => {
+      const seed = seeds.get(row.slug)
+      return seed && Number(row.lat) === seed.lat && Number(row.lng) === seed.lng
+    })
+    .map((row) => row.id)
+  if (ids.length) await pool.query(`UPDATE map_places SET needs_review = 1, updated_at = updated_at WHERE id IN (?)`, [ids])
+}
+
+/** Solo con las tablas vacías: si no, en cada arranque volvería lo que se borró o se cambió en el panel. */
 export async function seedMapPlaces() {
   await ensureMapPlacesTables()
+  const [[{ places, categories }]] = await pool.query(
+    `SELECT (SELECT COUNT(*) FROM map_places) AS places, (SELECT COUNT(*) FROM map_categories) AS categories`,
+  )
+  if (!categories) await seedCategories()
+  if (!places) await seedPlaces()
+}
+
+async function seedCategories() {
   for (const cat of MAP_CATEGORY_SEED) {
     await pool.query(
       `INSERT INTO map_categories (slug, name, icon, color, sort_order)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE name = VALUES(name), icon = VALUES(icon), color = VALUES(color), sort_order = VALUES(sort_order)`,
+       VALUES (?, ?, ?, ?, ?)`,
       [cat.slug, cat.name, cat.icon, cat.color, cat.sortOrder],
     )
   }
+}
 
+async function seedPlaces() {
   try {
     const [mapRows] = await pool.query(`SELECT points_json FROM home_map_content WHERE id = 1 LIMIT 1`)
     const points = parseJson(mapRows[0]?.points_json, [])
@@ -95,8 +134,8 @@ export async function seedMapPlaces() {
     if (found.length) continue
     await pool.query(
       `INSERT INTO map_places
-        (slug, name, category_slug, description, address, lat, lng, hours_json, internal_path, is_visible, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+        (slug, name, category_slug, description, address, lat, lng, hours_json, internal_path, is_visible, needs_review, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)`,
       [
         place.slug,
         place.name,
@@ -111,6 +150,13 @@ export async function seedMapPlaces() {
       ],
     )
   }
+}
+
+/** Lista de turnos. Lo guardado antes era un solo turno suelto. */
+function readHours(value) {
+  const hours = parseJson(value, null)
+  if (!hours) return []
+  return (Array.isArray(hours) ? hours : [hours]).filter((slot) => slot?.open && slot?.close)
 }
 
 export function mapCategory(row) {
@@ -137,10 +183,11 @@ export function mapPlace(row) {
     lng: Number(row.lng),
     phone: row.phone || '',
     whatsapp: row.whatsapp || '',
-    hours: parseJson(row.hours_json, null),
+    hours: readHours(row.hours_json),
     imageUrl: row.image_url || null,
     internalPath: row.internal_path || '',
     isVisible: Boolean(Number(row.is_visible)),
+    needsReview: Boolean(Number(row.needs_review)),
     sortOrder: Number(row.sort_order) || 0,
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
   }
@@ -171,62 +218,66 @@ export async function findMapPlaceBySlug(slug) {
   return rows[0] ? mapPlace(rows[0]) : null
 }
 
-export async function createMapPlace(data) {
+const COLUMNS = {
+  name: 'name',
+  categorySlug: 'category_slug',
+  description: 'description',
+  address: 'address',
+  lat: 'lat',
+  lng: 'lng',
+  phone: 'phone',
+  whatsapp: 'whatsapp',
+  hours: 'hours_json',
+  imageUrl: 'image_url',
+  internalPath: 'internal_path',
+  isVisible: 'is_visible',
+}
+
+/** Pares columna/valor de un lugar ya validado por el servicio. */
+function columnValues(data) {
+  return Object.entries(COLUMNS).map(([key, column]) => {
+    const value = data[key]
+    if (key === 'hours') return [column, value.length ? JSON.stringify(value) : null]
+    if (key === 'isVisible') return [column, value ? 1 : 0]
+    return [column, value === '' ? null : value]
+  })
+}
+
+export async function isPlaceSlugTaken(slug) {
+  const [rows] = await pool.query(`SELECT id FROM map_places WHERE slug = ? LIMIT 1`, [slug])
+  return rows.length > 0
+}
+
+export async function createMapPlace(slug, data) {
+  const pairs = [['slug', slug], ...columnValues(data)]
   const [result] = await pool.query(
-    `INSERT INTO map_places
-      (slug, name, category_slug, description, address, lat, lng, phone, whatsapp, hours_json, image_url, internal_path, is_visible, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      data.slug,
-      data.name,
-      data.categorySlug,
-      data.description || '',
-      data.address || '',
-      data.lat,
-      data.lng,
-      data.phone || null,
-      data.whatsapp || null,
-      data.hours ? JSON.stringify(data.hours) : null,
-      data.imageUrl || null,
-      data.internalPath || null,
-      data.isVisible ? 1 : 0,
-      data.sortOrder || 0,
-    ],
+    `INSERT INTO map_places (${pairs.map(([column]) => column).join(', ')}) VALUES (${pairs.map(() => '?').join(', ')})`,
+    pairs.map(([, value]) => value),
   )
   return findMapPlaceById(result.insertId)
 }
 
+/** Guardar un lugar desde el panel lo da por revisado. La dirección (slug) no cambia: la usan eventos y enlaces. */
 export async function updateMapPlace(id, data) {
-  const fields = []
-  const values = []
-  const map = {
-    slug: 'slug',
-    name: 'name',
-    categorySlug: 'category_slug',
-    description: 'description',
-    address: 'address',
-    lat: 'lat',
-    lng: 'lng',
-    phone: 'phone',
-    whatsapp: 'whatsapp',
-    imageUrl: 'image_url',
-    internalPath: 'internal_path',
-    isVisible: 'is_visible',
-    sortOrder: 'sort_order',
-  }
-  for (const [key, col] of Object.entries(map)) {
-    if (data[key] === undefined) continue
-    fields.push(`${col} = ?`)
-    values.push(key === 'isVisible' ? (data[key] ? 1 : 0) : data[key] ?? null)
-  }
-  if (data.hours !== undefined) {
-    fields.push('hours_json = ?')
-    values.push(data.hours ? JSON.stringify(data.hours) : null)
-  }
-  if (!fields.length) return findMapPlaceById(id)
-  values.push(id)
-  await pool.query(`UPDATE map_places SET ${fields.join(', ')} WHERE id = ?`, values)
+  const pairs = [...columnValues(data), ['needs_review', 0]]
+  await pool.query(`UPDATE map_places SET ${pairs.map(([column]) => `${column} = ?`).join(', ')} WHERE id = ?`, [
+    ...pairs.map(([, value]) => value),
+    id,
+  ])
   return findMapPlaceById(id)
+}
+
+export async function setMapPlaceVisible(id, visible) {
+  await pool.query(`UPDATE map_places SET is_visible = ? WHERE id = ?`, [visible ? 1 : 0, id])
+  return findMapPlaceById(id)
+}
+
+/** Cuántos eventos señalan cada lugar. */
+export async function countEventsByPlace() {
+  const [rows] = await pool.query(
+    `SELECT map_place_slug AS slug, COUNT(*) AS total FROM events WHERE map_place_slug IS NOT NULL AND map_place_slug <> '' GROUP BY map_place_slug`,
+  )
+  return Object.fromEntries(rows.map((row) => [row.slug, Number(row.total)]))
 }
 
 export async function deleteMapPlace(id) {
@@ -234,41 +285,30 @@ export async function deleteMapPlace(id) {
   return result.affectedRows > 0
 }
 
-export async function updateMapCategory(id, data) {
-  const fields = []
-  const values = []
-  if (data.name !== undefined) {
-    fields.push('name = ?')
-    values.push(data.name)
-  }
-  if (data.icon !== undefined) {
-    fields.push('icon = ?')
-    values.push(data.icon)
-  }
-  if (data.color !== undefined) {
-    fields.push('color = ?')
-    values.push(data.color)
-  }
-  if (data.sortOrder !== undefined) {
-    fields.push('sort_order = ?')
-    values.push(data.sortOrder)
-  }
-  if (!fields.length) return null
-  values.push(id)
-  await pool.query(`UPDATE map_categories SET ${fields.join(', ')} WHERE id = ?`, values)
-  const [rows] = await pool.query(`SELECT * FROM map_categories WHERE id = ?`, [id])
-  return rows[0] ? mapCategory(rows[0]) : null
+export async function createMapCategory(slug, data) {
+  await pool.query(
+    `INSERT INTO map_categories (slug, name, icon, color, is_active, sort_order)
+     SELECT ?, ?, ?, ?, ?, COALESCE(MAX(sort_order), 0) + 10 FROM map_categories`,
+    [slug, data.name, data.icon, data.color, data.isActive ? 1 : 0],
+  )
 }
 
-export async function searchMapPlaces(raw) {
-  const like = `%${raw}%`
-  const [rows] = await pool.query(
-    `SELECT slug, name, address, category_slug
-     FROM map_places
-     WHERE is_visible = 1 AND (name LIKE ? OR address LIKE ? OR description LIKE ?)
-     ORDER BY sort_order ASC
-     LIMIT 8`,
-    [like, like, like],
-  )
-  return rows
+export async function updateMapCategory(id, data) {
+  await pool.query(`UPDATE map_categories SET name = ?, icon = ?, color = ?, is_active = ? WHERE id = ?`, [
+    data.name,
+    data.icon,
+    data.color,
+    data.isActive ? 1 : 0,
+    id,
+  ])
+}
+
+export async function reorderMapCategories(ids) {
+  for (const [index, id] of ids.entries()) {
+    await pool.query(`UPDATE map_categories SET sort_order = ? WHERE id = ?`, [(index + 1) * 10, id])
+  }
+}
+
+export async function deleteMapCategory(id) {
+  await pool.query(`DELETE FROM map_categories WHERE id = ?`, [id])
 }
