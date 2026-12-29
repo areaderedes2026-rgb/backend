@@ -5,7 +5,7 @@ const WORK_LABELS = {
   en_ejecucion: 'En ejecución',
   pausada: 'Pausada',
   por_inaugurar: 'Por inaugurar',
-  finalizada: 'Finalizada',
+  finalizada: 'Terminada',
 }
 
 export function normalizeSearchQuery(q) {
