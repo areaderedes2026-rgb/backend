@@ -1,4 +1,5 @@
 import { pool } from '../config/db.js'
+import { inTransaction } from '../utils/transaction.js'
 
 export const WORK_STATUSES = ['planificada', 'en_ejecucion', 'pausada', 'por_inaugurar', 'finalizada']
 export const WORK_TYPES = ['pavimentacion', 'iluminacion', 'edificio', 'espacio_verde', 'deporte', 'agua_cloacas', 'otra']
@@ -235,22 +236,6 @@ function toRow(data) {
   return Object.fromEntries(
     Object.entries(COLUMNS).map(([key, column]) => [column, key === 'galleryUrls' ? JSON.stringify(data[key]) : data[key] === '' ? null : data[key]]),
   )
-}
-
-/** Los cambios de una obra se guardan todos o ninguno. */
-async function inTransaction(task) {
-  const conn = await pool.getConnection()
-  try {
-    await conn.beginTransaction()
-    const result = await task(conn)
-    await conn.commit()
-    return result
-  } catch (error) {
-    await conn.rollback()
-    throw error
-  } finally {
-    conn.release()
-  }
 }
 
 async function saveLinks(conn, workId, { neighborhoodIds, newsIds }) {

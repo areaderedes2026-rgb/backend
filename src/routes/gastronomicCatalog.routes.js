@@ -1,13 +1,9 @@
 import { Router } from 'express'
-import { authenticate, requireStaff } from '../middlewares/auth.middleware.js'
-import {
-  getGastronomicCatalogCtrl,
-  putGastronomicCatalogCtrl,
-} from '../controllers/gastronomicCatalog.controller.js'
+import { getGastronomicCatalogCtrl } from '../controllers/gastronomicCatalog.controller.js'
 
 const router = Router()
 
+// Los locales se cargan de a uno, en `/locales` (venues.routes.js).
 router.get('/', getGastronomicCatalogCtrl)
-router.put('/', authenticate, requireStaff, putGastronomicCatalogCtrl)
 
 export default router

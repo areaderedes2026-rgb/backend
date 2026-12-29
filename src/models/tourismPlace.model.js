@@ -1,4 +1,16 @@
 import { pool } from '../config/db.js'
+import { inTransaction } from '../utils/transaction.js'
+
+/** Un cero guardado de antes es "sin cargar", no una coordenada. */
+const coordinate = (value) => Number(value) || null
+
+/** Punto marcado a mano o, si falta, el que trae el enlace de Google Maps que se cargó. */
+function spotFrom(row, extra) {
+  const [lat, lng] = [coordinate(row.lat ?? extra.lat), coordinate(row.lng ?? extra.lng)]
+  if (lat && lng) return { lat, lng }
+  const link = String(row.map_external_url || '').match(/(?:[?&](?:query|viewpoint|q|ll)=|@)(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/i)
+  return link ? { lat: Number(link[1]), lng: Number(link[2]) } : { lat: null, lng: null }
+}
 
 function parseJsonSafe(value, fallback) {
   if (value == null) return fallback
@@ -55,8 +67,7 @@ function mapRow(row) {
     sortOrder: Number(row.sort_order) || 0,
     isActive: Boolean(row.is_active),
     featured: Boolean(Number(row.is_featured)) || Boolean(extra.featured),
-    lat: row.lat != null ? Number(row.lat) : extra.lat ?? null,
-    lng: row.lng != null ? Number(row.lng) : extra.lng ?? null,
+    ...spotFrom(row, extra),
     mapPlaceSlug: row.map_place_slug || extra.mapPlaceSlug || '',
     cost: extra.cost || '',
     accessibility: extra.accessibility || '',
@@ -228,4 +239,22 @@ export async function updateTourismPlaceRow(id, payload) {
 export async function deleteTourismPlaceRow(id) {
   const [result] = await pool.query('DELETE FROM tourism_places WHERE id = ? LIMIT 1', [id])
   return result.affectedRows > 0
+}
+
+export async function setTourismPlaceActive(id, isActive) {
+  await pool.query('UPDATE tourism_places SET is_active = ? WHERE id = ?', [isActive ? 1 : 0, id])
+  return findTourismPlaceById(id)
+}
+
+export function sortTourismPlaces(ids) {
+  return inTransaction(async (conn) => {
+    for (const [i, id] of ids.entries()) {
+      await conn.query('UPDATE tourism_places SET sort_order = ? WHERE id = ?', [i + 1, id])
+    }
+  })
+}
+
+export async function nextTourismSortOrder() {
+  const [[row]] = await pool.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS next FROM tourism_places')
+  return Number(row.next)
 }

@@ -1,13 +1,9 @@
 import { Router } from 'express'
-import { authenticate, requireStaff } from '../middlewares/auth.middleware.js'
-import {
-  getLodgingCatalogCtrl,
-  putLodgingCatalogCtrl,
-} from '../controllers/lodgingCatalog.controller.js'
+import { getLodgingCatalogCtrl } from '../controllers/lodgingCatalog.controller.js'
 
 const router = Router()
 
+// Los locales se cargan de a uno, en `/locales` (venues.routes.js).
 router.get('/', getLodgingCatalogCtrl)
-router.put('/', authenticate, requireStaff, putLodgingCatalogCtrl)
 
 export default router

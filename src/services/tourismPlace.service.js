@@ -6,158 +6,110 @@ import {
   findTourismPlaceBySlug,
   findTourismPlaceBySlugAny,
   listTourismPlaces,
+  nextTourismSortOrder,
+  setTourismPlaceActive,
+  sortTourismPlaces,
   updateTourismPlaceRow,
 } from '../models/tourismPlace.model.js'
 import { AppError } from '../utils/AppError.js'
 import { assertOptimisticLock } from '../utils/concurrency.js'
+import { limited, phone, photoList, sortedIds, spot, webUrl } from '../utils/fields.js'
+import { slugify } from '../utils/slugify.js'
 
-function cleanString(value, maxLen = 0) {
-  const out = String(value || '').trim()
-  if (!maxLen) return out
-  return out.slice(0, maxLen)
-}
+const MAX_GALLERY = 18
 
-function cleanMultiline(value, maxLen = 0) {
-  const out = String(value || '').replace(/\r\n/g, '\n')
-  if (!maxLen) return out
-  return out.slice(0, maxLen)
-}
-
-function cleanUrl(value, maxLen = 2048) {
-  const out = cleanString(value, maxLen)
-  if (!out) return ''
-  if (out.startsWith('http://') || out.startsWith('https://')) return out
-  return ''
-}
-
-function slugify(value) {
-  return cleanString(value)
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 90)
-}
-
-function cleanList(list, mapper, maxItems = 40) {
-  if (!Array.isArray(list)) return []
-  const out = []
-  for (const item of list.slice(0, maxItems)) {
-    const mapped = mapper(item)
-    if (mapped) out.push(mapped)
-  }
-  return out
-}
-
-async function ensureUniqueSlug(baseSlug, currentId = 0) {
-  const root = slugify(baseSlug) || `lugar-${Date.now().toString(36)}`
-  let candidate = root
-  let i = 2
-  while (true) {
-    const existing = await findTourismPlaceBySlugAny(candidate)
-    if (!existing || existing.id === currentId) return candidate
-    candidate = `${root}-${i}`
-    i += 1
-  }
-}
-
-function sanitizePayload(payload, { forUpdate = false } = {}) {
-  const name = cleanString(payload?.name, 180)
-  const fullDescription = cleanMultiline(payload?.fullDescription, 10000)
-  if (!forUpdate && !name) throw new AppError('El nombre del lugar es obligatorio.', 400)
-  if (!forUpdate && !fullDescription) {
-    throw new AppError('La descripción detallada es obligatoria.', 400)
-  }
+function readPlace(payload) {
+  const name = limited(payload?.name, 180, 'El nombre')
+  if (!name) throw new AppError('Falta el nombre del lugar.', 400)
+  const category = limited(payload.category, 80, 'El tipo')
+  if (!category) throw new AppError('Elegí qué tipo de lugar es.', 400)
+  const fullDescription = limited(payload.fullDescription, 10000, 'La descripción')
+  if (!fullDescription) throw new AppError('Falta la descripción del lugar.', 400)
+  const contactEmail = limited(payload.contactEmail, 180, 'El correo')
+  if (contactEmail && !/^\S+@\S+\.\S+$/.test(contactEmail)) throw new AppError('Revisá el correo.', 400)
   return {
     name,
-    slug: cleanString(payload?.slug, 90),
-    category: cleanString(payload?.category, 80),
-    shortDescription: cleanMultiline(payload?.shortDescription, 1200),
+    category,
     fullDescription,
-    imageUrl: cleanUrl(payload?.imageUrl, 2048),
-    gallery: cleanList(
-      payload?.gallery,
-      (item) => {
-        const value = cleanUrl(item, 2048)
-        return value || null
-      },
-      18,
-    ),
-    address: cleanString(payload?.address, 260),
-    howToGet: cleanMultiline(payload?.howToGet, 2500),
-    mapEmbedUrl: cleanUrl(payload?.mapEmbedUrl, 2048),
-    mapExternalUrl: cleanUrl(payload?.mapExternalUrl, 2048),
-    contactPhone: cleanString(payload?.contactPhone, 80),
-    contactEmail: cleanString(payload?.contactEmail, 180),
-    contactWhatsapp: cleanString(payload?.contactWhatsapp, 80),
-    visitingHours: cleanString(payload?.visitingHours, 180),
-    sortOrder: Number.isFinite(Number(payload?.sortOrder)) ? Math.max(Number(payload.sortOrder), 0) : 0,
-    isActive: payload?.isActive !== false,
-    featured: payload?.featured === true,
-    lat: Number.isFinite(Number(payload?.lat)) ? Number(payload.lat) : null,
-    lng: Number.isFinite(Number(payload?.lng)) ? Number(payload.lng) : null,
-    mapPlaceSlug: cleanString(payload?.mapPlaceSlug, 160),
-    cost: cleanString(payload?.cost, 220),
-    accessibility: cleanMultiline(payload?.accessibility, 800),
-    tips: cleanMultiline(payload?.tips, 800),
+    shortDescription: limited(payload.shortDescription, 1200, 'La bajada'),
+    imageUrl: webUrl(payload.imageUrl, 'La foto'),
+    gallery: photoList(payload.gallery, MAX_GALLERY),
+    address: limited(payload.address, 260, 'La dirección'),
+    howToGet: limited(payload.howToGet, 2500, 'Cómo llegar'),
+    mapExternalUrl: webUrl(payload.mapExternalUrl, 'El enlace de Google Maps'),
+    contactPhone: phone(payload.contactPhone, 'El teléfono'),
+    contactWhatsapp: phone(payload.contactWhatsapp, 'WhatsApp'),
+    contactEmail,
+    visitingHours: limited(payload.visitingHours, 180, 'El horario'),
+    cost: limited(payload.cost, 220, 'La entrada'),
+    accessibility: limited(payload.accessibility, 800, 'La accesibilidad'),
+    tips: limited(payload.tips, 800, 'Los consejos'),
+    isActive: payload.isActive !== false,
+    ...spot(payload),
   }
 }
 
-export async function getTourismPlacesPublic() {
-  return listTourismPlaces({ onlyActive: true })
+async function freeSlug(name) {
+  const root = slugify(name).slice(0, 80)
+  for (let i = 1; ; i += 1) {
+    const slug = i === 1 ? root : `${root}-${i}`
+    if (!(await findTourismPlaceBySlugAny(slug))) return slug
+  }
 }
 
+async function assertFreeName(name, id = 0) {
+  const same = await findTourismPlaceByName(name)
+  if (same && same.id !== id) throw new AppError('Ya hay otro lugar con ese nombre.', 400)
+}
+
+async function requirePlace(id) {
+  const place = await findTourismPlaceById(Number(id) || 0)
+  if (!place) throw new AppError('Ese lugar no existe o fue eliminado.', 404)
+  return place
+}
+
+export const getTourismPlacesPublic = () => listTourismPlaces({ onlyActive: true })
+
+export const getTourismPlacesAdmin = () => listTourismPlaces()
+
 export async function getTourismPlacePublicBySlug(slug) {
-  const value = slugify(slug)
-  if (!value) throw new AppError('Slug inválido.', 400)
-  const place = await findTourismPlaceBySlug(value, { includeInactive: false })
+  const place = await findTourismPlaceBySlug(String(slug || ''))
   if (!place) throw new AppError('Lugar turístico no encontrado.', 404)
   return place
 }
 
-export async function getTourismPlacesAdmin() {
-  return listTourismPlaces({ onlyActive: false })
-}
-
 export async function createTourismPlace(payload) {
-  const data = sanitizePayload(payload)
-  const sameName = await findTourismPlaceByName(data.name)
-  if (sameName) throw new AppError('Ya existe un lugar turístico con ese nombre.', 409)
-  const slug = await ensureUniqueSlug(data.slug || data.name)
-  return createTourismPlaceRow({ ...data, slug })
-}
-
-export async function editTourismPlace(id, payload) {
-  const placeId = Number(id)
-  if (!Number.isInteger(placeId) || placeId <= 0) throw new AppError('ID inválido.', 400)
-  const existing = await findTourismPlaceById(placeId)
-  if (!existing) throw new AppError('Lugar turístico no encontrado.', 404)
-  assertOptimisticLock(
-    payload?.expectedUpdatedAt,
-    existing.updatedAt,
-    'lugar turístico',
-    Boolean(payload?.forceOverwrite),
-  )
-  const data = sanitizePayload(payload, { forUpdate: true })
-  const nextName = data.name || existing.name
-  const sameName = await findTourismPlaceByName(nextName)
-  if (sameName && sameName.id !== placeId) {
-    throw new AppError('Ya existe un lugar turístico con ese nombre.', 409)
-  }
-  const nextSlug = await ensureUniqueSlug(data.slug || nextName, placeId)
-  return updateTourismPlaceRow(placeId, {
-    ...existing,
+  const data = readPlace(payload)
+  await assertFreeName(data.name)
+  return createTourismPlaceRow({
     ...data,
-    name: nextName,
-    slug: nextSlug,
+    slug: await freeSlug(data.name),
+    mapEmbedUrl: '',
+    sortOrder: await nextTourismSortOrder(),
   })
 }
 
+/** El enlace no cambia aunque cambie el nombre: lo que ya se compartió sigue andando. */
+export async function editTourismPlace(id, payload) {
+  const current = await requirePlace(id)
+  const data = readPlace(payload)
+  assertOptimisticLock(payload.expectedUpdatedAt, current.updatedAt, 'lugar', Boolean(payload.forceOverwrite))
+  await assertFreeName(data.name, current.id)
+  return updateTourismPlaceRow(current.id, { ...current, ...data })
+}
+
+export async function showTourismPlace(id, isActive) {
+  const place = await requirePlace(id)
+  return setTourismPlaceActive(place.id, isActive === true)
+}
+
+export async function orderTourismPlaces(ids) {
+  const current = await listTourismPlaces()
+  await sortTourismPlaces(sortedIds(ids, current.map((place) => place.id)))
+  return listTourismPlaces()
+}
+
 export async function removeTourismPlace(id) {
-  const placeId = Number(id)
-  if (!Number.isInteger(placeId) || placeId <= 0) throw new AppError('ID inválido.', 400)
-  const exists = await findTourismPlaceById(placeId)
-  if (!exists) throw new AppError('Lugar turístico no encontrado.', 404)
-  await deleteTourismPlaceRow(placeId)
+  const place = await requirePlace(id)
+  await deleteTourismPlaceRow(place.id)
 }

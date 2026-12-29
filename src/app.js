@@ -9,6 +9,7 @@ import areaRoutes from './routes/area.routes.js'
 import historyRoutes from './routes/history.routes.js'
 import tourismPlaceRoutes from './routes/tourismPlace.routes.js'
 import tourismGuideRoutes from './routes/tourismGuide.routes.js'
+import { venuesRouter } from './routes/venues.routes.js'
 import citizenAttentionRoutes from './routes/citizenAttention.routes.js'
 import municipalServicesRoutes from './routes/municipalServices.routes.js'
 import homeHeroRoutes from './routes/homeHero.routes.js'
@@ -83,6 +84,8 @@ app.use('/api/intendencia', intendenciaRoutes)
 app.use('/api/legislador-este', legisladorEsteRoutes)
 app.use('/api/concejo-deliberante', concejoDeliberanteRoutes)
 app.use('/api/oferta-academica', ofertaAcademicaRoutes)
+app.use('/api/catalogo-gastronomico/locales', venuesRouter('gastronomia'))
+app.use('/api/catalogo-hospedajes/locales', venuesRouter('hospedajes'))
 app.use('/api/catalogo-gastronomico', gastronomicCatalogRoutes)
 app.use('/api/catalogo-hospedajes', lodgingCatalogRoutes)
 app.use('/api/fdc', fdcRoutes)
