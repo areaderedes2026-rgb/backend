@@ -1,5 +1,13 @@
 import { searchPublicDatabase } from '../models/search.model.js'
 
+const WORK_LABELS = {
+  planificada: 'Planificada',
+  en_ejecucion: 'En ejecución',
+  pausada: 'Pausada',
+  por_inaugurar: 'Por inaugurar',
+  finalizada: 'Finalizada',
+}
+
 export function normalizeSearchQuery(q) {
   const s = String(q || '')
     .trim()
@@ -176,7 +184,7 @@ export async function runGlobalSearch(normalized) {
       kind: 'work',
       id: String(r.slug || r.id),
       title: String(r.title || ''),
-      subtitle: excerpt([r.location_label, r.status, r.description].filter(Boolean).join(' · '), 140),
+      subtitle: excerpt([r.location_label, WORK_LABELS[r.status], r.description].filter(Boolean).join(' · '), 140),
       path: `/obras/${encodeURIComponent(r.slug)}`,
     })
   }

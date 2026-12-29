@@ -1,17 +1,25 @@
 import { pool } from '../config/db.js'
 
-const STATUSES = ['planificada', 'en_ejecucion', 'pausada', 'por_inaugurar', 'finalizada']
-const TYPES = [
-  'pavimentacion',
-  'iluminacion',
-  'edificio',
-  'espacio_verde',
-  'deporte',
-  'agua_cloacas',
-  'otra',
-]
+export const WORK_STATUSES = ['planificada', 'en_ejecucion', 'pausada', 'por_inaugurar', 'finalizada']
+export const WORK_TYPES = ['pavimentacion', 'iluminacion', 'edificio', 'espacio_verde', 'deporte', 'agua_cloacas', 'otra']
+export const DEFAULT_AREA = 'Secretaría de Obras y Servicios Públicos'
 
-export { STATUSES as WORK_STATUSES, TYPES as WORK_TYPES }
+/** Primero las destacadas; después lo que se está haciendo, y al final lo terminado. */
+const ORDER = `ORDER BY w.is_featured DESC,
+  FIELD(w.status, 'en_ejecucion', 'por_inaugurar', 'planificada', 'pausada', 'finalizada'),
+  w.updated_at DESC, w.id DESC`
+
+/** Notas internas que quedaron publicadas en las dos primeras obras. */
+const DRAFT_TEXTS = [
+  [
+    'Obra de pavimentación en el barrio Alto El Milagro, relevada a partir de las noticias municipales publicadas. El porcentaje de avance se cargará cuando haya un parte oficial.',
+    'Obra de pavimentación en el barrio Alto El Milagro.',
+  ],
+  [
+    'Construcción del tinglado y la cancha de pádel en el Complejo Deportivo. Cargada como borrador desde las noticias existentes, sin porcentaje estimado.',
+    'Construcción del tinglado y la cancha de pádel en el Complejo Deportivo.',
+  ],
+]
 
 function parseJson(value, fallback) {
   if (value == null) return fallback
@@ -23,7 +31,18 @@ function parseJson(value, fallback) {
   }
 }
 
-export async function ensureWorksTables() {
+let ready = null
+
+/** Crea las tablas una sola vez por arranque. */
+export function ensureWorksTables() {
+  ready ??= prepareTables().catch((error) => {
+    ready = null
+    throw error
+  })
+  return ready
+}
+
+async function prepareTables() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS public_works (
       id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -83,99 +102,39 @@ export async function ensureWorksTables() {
         REFERENCES public_works(id) ON DELETE CASCADE
     )
   `)
-}
-
-export async function seedDraftWorks() {
-  await ensureWorksTables()
-  const drafts = [
-    {
-      title: 'Pavimentación barrio Alto El Milagro',
-      slug: 'pavimentacion-barrio-alto-el-milagro',
-      description:
-        'Obra de pavimentación en el barrio Alto El Milagro, relevada a partir de las noticias municipales publicadas. El porcentaje de avance se cargará cuando haya un parte oficial.',
-      status: 'en_ejecucion',
-      workType: 'pavimentacion',
-      locationLabel: 'Alto El Milagro',
-      neighborhoodIds: ['alto-el-milagro'],
-      isFeatured: 1,
-    },
-    {
-      title: 'Tinglado y Cancha de Pádel del Complejo Deportivo',
-      slug: 'tinglado-y-cancha-de-padel-complejo-deportivo',
-      description:
-        'Construcción del tinglado y la cancha de pádel en el Complejo Deportivo. Cargada como borrador desde las noticias existentes, sin porcentaje estimado.',
-      status: 'por_inaugurar',
-      workType: 'deporte',
-      locationLabel: 'Complejo Deportivo',
-      neighborhoodIds: ['centro'],
-      isFeatured: 1,
-    },
-  ]
-  for (const item of drafts) {
-    const [existing] = await pool.query(`SELECT id FROM public_works WHERE slug = ? LIMIT 1`, [
-      item.slug,
-    ])
-    if (existing.length) {
-      await pool.query(
-        `UPDATE public_works SET is_visible = 1, is_featured = 1 WHERE slug = ?`,
-        [item.slug],
-      )
-      continue
-    }
-    const [result] = await pool.query(
-      `INSERT INTO public_works
-        (title, slug, description, status, progress, area_name, work_type, location_label, is_featured, is_visible)
-       VALUES (?, ?, ?, ?, NULL, 'Secretaría de Obras y Servicios Públicos', ?, ?, ?, 1)`,
-      [item.title, item.slug, item.description, item.status, item.workType, item.locationLabel, item.isFeatured],
-    )
-    for (const hood of item.neighborhoodIds) {
-      await pool.query(
-        `INSERT INTO public_work_neighborhoods (work_id, neighborhood_id) VALUES (?, ?)`,
-        [result.insertId, hood],
-      )
-    }
+  for (const [draft, clean] of DRAFT_TEXTS) {
+    await pool.query('UPDATE public_works SET description = ? WHERE description = ?', [clean, draft])
   }
 }
 
-async function neighborhoodIdsFor(workId) {
-  const [rows] = await pool.query(
-    `SELECT neighborhood_id FROM public_work_neighborhoods WHERE work_id = ?`,
-    [workId],
-  )
-  return rows.map((r) => r.neighborhood_id)
+/** Una columna DATE llega como medianoche local: se lee con esa misma hora. */
+function dayOf(value) {
+  if (!value) return null
+  if (typeof value === 'string') return value.slice(0, 10)
+  const two = (n) => String(n).padStart(2, '0')
+  return `${value.getFullYear()}-${two(value.getMonth() + 1)}-${two(value.getDate())}`
 }
 
-async function newsIdsFor(workId) {
-  const [rows] = await pool.query(`SELECT news_id FROM public_work_news WHERE work_id = ?`, [workId])
-  return rows.map((r) => Number(r.news_id))
+function mapUpdate(row) {
+  return {
+    id: String(row.id),
+    occurredAt: dayOf(row.occurred_at),
+    progress: row.progress == null ? null : Number(row.progress),
+    note: row.note || '',
+    photos: parseJson(row.photos_json, []),
+  }
 }
 
-async function updatesFor(workId) {
-  const [rows] = await pool.query(
-    `SELECT * FROM public_work_updates WHERE work_id = ? ORDER BY occurred_at DESC, id DESC`,
-    [workId],
-  )
-  return rows.map((r) => ({
-    id: String(r.id),
-    occurredAt: r.occurred_at ? new Date(r.occurred_at).toISOString().slice(0, 10) : null,
-    progress: r.progress == null ? null : Number(r.progress),
-    note: r.note || '',
-    photos: parseJson(r.photos_json, []),
-  }))
-}
-
-export function mapWorkRow(row, extra = {}) {
-  if (!row) return null
-  const progress = row.progress == null ? null : Number(row.progress)
+function mapWork(row, { neighborhoodIds = [], newsIds = [], updates = [] }) {
   return {
     id: String(row.id),
     title: row.title,
     slug: row.slug,
     description: row.description || '',
     status: row.status,
-    progress: Number.isFinite(progress) ? progress : null,
-    startDate: row.start_date ? new Date(row.start_date).toISOString().slice(0, 10) : null,
-    endDate: row.end_date ? new Date(row.end_date).toISOString().slice(0, 10) : null,
+    progress: row.progress == null ? null : Number(row.progress),
+    startDate: dayOf(row.start_date),
+    endDate: dayOf(row.end_date),
     lat: row.lat != null ? Number(row.lat) : null,
     lng: row.lng != null ? Number(row.lng) : null,
     areaName: row.area_name,
@@ -186,189 +145,42 @@ export function mapWorkRow(row, extra = {}) {
     fundingSource: row.funding_source || '',
     locationLabel: row.location_label || '',
     isFeatured: Boolean(Number(row.is_featured)),
-    sortOrder: Number(row.sort_order) || 0,
     isVisible: Boolean(Number(row.is_visible)),
-    neighborhoodIds: extra.neighborhoodIds || [],
-    newsIds: extra.newsIds || [],
-    updates: extra.updates || [],
+    neighborhoodIds,
+    newsIds,
+    updates,
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
   }
 }
 
-async function hydrate(row) {
-  if (!row) return null
-  const [neighborhoodIds, newsIds, updates] = await Promise.all([
-    neighborhoodIdsFor(row.id),
-    newsIdsFor(row.id),
-    updatesFor(row.id),
-  ])
-  return mapWorkRow(row, { neighborhoodIds, newsIds, updates })
-}
-
-export async function listWorks({ includeHidden = false } = {}) {
-  await ensureWorksTables()
-  const sql = includeHidden
-    ? `SELECT * FROM public_works ORDER BY is_featured DESC, sort_order ASC, updated_at DESC`
-    : `SELECT * FROM public_works WHERE is_visible = 1 ORDER BY is_featured DESC, sort_order ASC, updated_at DESC`
-  const [rows] = await pool.query(sql)
-  const out = []
-  for (const row of rows) out.push(await hydrate(row))
+const groupBy = (rows, read) => {
+  const out = new Map()
+  for (const row of rows) out.set(row.work_id, [...(out.get(row.work_id) || []), read(row)])
   return out
 }
 
-export async function findWorkBySlug(slug) {
-  await ensureWorksTables()
-  const [rows] = await pool.query(`SELECT * FROM public_works WHERE slug = ? LIMIT 1`, [slug])
-  return hydrate(rows[0])
-}
-
-export async function findWorkById(id) {
-  await ensureWorksTables()
-  const [rows] = await pool.query(`SELECT * FROM public_works WHERE id = ? LIMIT 1`, [id])
-  return hydrate(rows[0])
-}
-
-export async function findWorkRowBySlug(slug) {
-  const [rows] = await pool.query(`SELECT id FROM public_works WHERE slug = ? LIMIT 1`, [slug])
-  return rows[0] ?? null
-}
-
-export async function createWorkRow(data) {
-  await ensureWorksTables()
-  const [result] = await pool.query(
-    `INSERT INTO public_works
-      (title, slug, description, status, progress, start_date, end_date, lat, lng, area_name,
-       work_type, image_url, gallery_json, budget, funding_source, location_label,
-       is_featured, sort_order, is_visible)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      data.title,
-      data.slug,
-      data.description || '',
-      STATUSES.includes(data.status) ? data.status : 'planificada',
-      data.progress,
-      data.startDate || null,
-      data.endDate || null,
-      data.lat,
-      data.lng,
-      data.areaName || 'Secretaría de Obras y Servicios Públicos',
-      TYPES.includes(data.workType) ? data.workType : 'otra',
-      data.imageUrl || null,
-      JSON.stringify(data.galleryUrls || []),
-      data.budget || null,
-      data.fundingSource || null,
-      data.locationLabel || null,
-      data.isFeatured ? 1 : 0,
-      data.sortOrder || 0,
-      data.isVisible ? 1 : 0,
-    ],
+/** Suma barrios, noticias y avances de todas las obras en tres consultas. */
+async function hydrate(rows) {
+  if (!rows.length) return []
+  const ids = rows.map((row) => row.id)
+  const [[hoods], [news], [updates]] = await Promise.all([
+    pool.query('SELECT work_id, neighborhood_id FROM public_work_neighborhoods WHERE work_id IN (?)', [ids]),
+    pool.query('SELECT work_id, news_id FROM public_work_news WHERE work_id IN (?) ORDER BY news_id DESC', [ids]),
+    pool.query('SELECT * FROM public_work_updates WHERE work_id IN (?) ORDER BY occurred_at DESC, id DESC', [ids]),
+  ])
+  const hoodsOf = groupBy(hoods, (row) => row.neighborhood_id)
+  const newsOf = groupBy(news, (row) => Number(row.news_id))
+  const updatesOf = groupBy(updates, mapUpdate)
+  return rows.map((row) =>
+    mapWork(row, { neighborhoodIds: hoodsOf.get(row.id), newsIds: newsOf.get(row.id), updates: updatesOf.get(row.id) }),
   )
-  await replaceNeighborhoods(result.insertId, data.neighborhoodIds)
-  await replaceNews(result.insertId, data.newsIds)
-  return findWorkById(result.insertId)
 }
 
-export async function updateWorkRow(id, data) {
-  const fields = []
-  const values = []
-  const map = {
-    title: 'title',
-    slug: 'slug',
-    description: 'description',
-    status: 'status',
-    progress: 'progress',
-    startDate: 'start_date',
-    endDate: 'end_date',
-    lat: 'lat',
-    lng: 'lng',
-    areaName: 'area_name',
-    workType: 'work_type',
-    imageUrl: 'image_url',
-    budget: 'budget',
-    fundingSource: 'funding_source',
-    locationLabel: 'location_label',
-    isFeatured: 'is_featured',
-    sortOrder: 'sort_order',
-    isVisible: 'is_visible',
-  }
-  for (const [key, col] of Object.entries(map)) {
-    if (data[key] === undefined) continue
-    if (key === 'isFeatured' || key === 'isVisible') {
-      fields.push(`${col} = ?`)
-      values.push(data[key] ? 1 : 0)
-    } else {
-      fields.push(`${col} = ?`)
-      values.push(data[key] ?? null)
-    }
-  }
-  if (data.galleryUrls !== undefined) {
-    fields.push('gallery_json = ?')
-    values.push(JSON.stringify(data.galleryUrls || []))
-  }
-  if (fields.length) {
-    values.push(id)
-    await pool.query(`UPDATE public_works SET ${fields.join(', ')} WHERE id = ?`, values)
-  }
-  if (data.neighborhoodIds !== undefined) await replaceNeighborhoods(id, data.neighborhoodIds)
-  if (data.newsIds !== undefined) await replaceNews(id, data.newsIds)
-  return findWorkById(id)
-}
-
-export async function deleteWorkRow(id) {
-  const [result] = await pool.query(`DELETE FROM public_works WHERE id = ?`, [id])
-  return result.affectedRows > 0
-}
-
-async function replaceNeighborhoods(workId, ids) {
-  await pool.query(`DELETE FROM public_work_neighborhoods WHERE work_id = ?`, [workId])
-  for (const nid of [...new Set(ids || [])].filter(Boolean)) {
-    await pool.query(
-      `INSERT INTO public_work_neighborhoods (work_id, neighborhood_id) VALUES (?, ?)`,
-      [workId, String(nid).slice(0, 80)],
-    )
-  }
-}
-
-async function replaceNews(workId, ids) {
-  await pool.query(`DELETE FROM public_work_news WHERE work_id = ?`, [workId])
-  for (const nid of [...new Set((ids || []).map(Number).filter((n) => n > 0))]) {
-    await pool.query(`INSERT INTO public_work_news (work_id, news_id) VALUES (?, ?)`, [workId, nid])
-  }
-}
-
-export async function addWorkUpdate(workId, data) {
-  const [result] = await pool.query(
-    `INSERT INTO public_work_updates (work_id, occurred_at, progress, note, photos_json)
-     VALUES (?, ?, ?, ?, ?)`,
-    [
-      workId,
-      data.occurredAt,
-      data.progress,
-      data.note || '',
-      JSON.stringify(data.photos || []),
-    ],
-  )
-  if (data.progress != null) {
-    await pool.query(`UPDATE public_works SET progress = ? WHERE id = ?`, [data.progress, workId])
-  }
-  const work = await findWorkById(workId)
-  return { work, updateId: result.insertId }
-}
-
-export async function searchWorks(raw) {
+export async function listWorks({ includeHidden = false, limit = 1000 } = {}) {
   await ensureWorksTables()
-  const like = `%${raw}%`
-  const [rows] = await pool.query(
-    `SELECT id, title, slug, status, location_label, description
-     FROM public_works
-     WHERE is_visible = 1
-       AND (title LIKE ? OR description LIKE ? OR location_label LIKE ?)
-     ORDER BY updated_at DESC
-     LIMIT 8`,
-    [like, like, like],
-  )
-  return rows
+  const [rows] = await pool.query(`SELECT w.* FROM public_works w ${includeHidden ? '' : 'WHERE w.is_visible = 1'} ${ORDER} LIMIT ?`, [limit])
+  return hydrate(rows)
 }
 
 export async function listWorksForNeighborhood(neighborhoodId) {
@@ -376,22 +188,152 @@ export async function listWorksForNeighborhood(neighborhoodId) {
   const [rows] = await pool.query(
     `SELECT w.* FROM public_works w
      INNER JOIN public_work_neighborhoods n ON n.work_id = w.id
-     WHERE w.is_visible = 1 AND n.neighborhood_id = ?
-     ORDER BY w.is_featured DESC, w.updated_at DESC`,
+     WHERE w.is_visible = 1 AND n.neighborhood_id = ? ${ORDER}`,
     [neighborhoodId],
   )
-  const out = []
-  for (const row of rows) out.push(await hydrate(row))
-  return out
+  return hydrate(rows)
 }
 
-export async function listHomeWorks() {
-  const all = await listWorks({ includeHidden: false })
-  const featured = all.filter((w) => w.isFeatured)
-  const rest = all.filter(
-    (w) =>
-      !w.isFeatured && (w.status === 'en_ejecucion' || w.status === 'por_inaugurar'),
+export async function findWorkBySlug(slug) {
+  await ensureWorksTables()
+  const [rows] = await pool.query('SELECT * FROM public_works WHERE slug = ? LIMIT 1', [slug])
+  return (await hydrate(rows))[0] ?? null
+}
+
+export async function findWorkById(id) {
+  await ensureWorksTables()
+  const [rows] = await pool.query('SELECT * FROM public_works WHERE id = ? LIMIT 1', [id])
+  return (await hydrate(rows))[0] ?? null
+}
+
+export async function isWorkSlugTaken(slug) {
+  await ensureWorksTables()
+  const [rows] = await pool.query('SELECT id FROM public_works WHERE slug = ? LIMIT 1', [slug])
+  return rows.length > 0
+}
+
+const COLUMNS = {
+  title: 'title',
+  description: 'description',
+  status: 'status',
+  startDate: 'start_date',
+  endDate: 'end_date',
+  lat: 'lat',
+  lng: 'lng',
+  areaName: 'area_name',
+  workType: 'work_type',
+  imageUrl: 'image_url',
+  galleryUrls: 'gallery_json',
+  budget: 'budget',
+  fundingSource: 'funding_source',
+  locationLabel: 'location_label',
+  isFeatured: 'is_featured',
+  isVisible: 'is_visible',
+}
+
+function toRow(data) {
+  return Object.fromEntries(
+    Object.entries(COLUMNS).map(([key, column]) => [column, key === 'galleryUrls' ? JSON.stringify(data[key]) : data[key] === '' ? null : data[key]]),
   )
-  const ordered = [...featured, ...rest]
-  return ordered.slice(0, 3)
+}
+
+/** Los cambios de una obra se guardan todos o ninguno. */
+async function inTransaction(task) {
+  const conn = await pool.getConnection()
+  try {
+    await conn.beginTransaction()
+    const result = await task(conn)
+    await conn.commit()
+    return result
+  } catch (error) {
+    await conn.rollback()
+    throw error
+  } finally {
+    conn.release()
+  }
+}
+
+async function saveLinks(conn, workId, { neighborhoodIds, newsIds }) {
+  await conn.query('DELETE FROM public_work_neighborhoods WHERE work_id = ?', [workId])
+  await conn.query('DELETE FROM public_work_news WHERE work_id = ?', [workId])
+  if (neighborhoodIds.length) {
+    await conn.query('INSERT INTO public_work_neighborhoods (work_id, neighborhood_id) VALUES ?', [neighborhoodIds.map((id) => [workId, id])])
+  }
+  if (newsIds.length) {
+    await conn.query('INSERT INTO public_work_news (work_id, news_id) VALUES ?', [newsIds.map((id) => [workId, id])])
+  }
+}
+
+export async function createWorkRow(slug, data) {
+  await ensureWorksTables()
+  const id = await inTransaction(async (conn) => {
+    const [result] = await conn.query('INSERT INTO public_works SET ?', [{ ...toRow(data), slug }])
+    await saveLinks(conn, result.insertId, data)
+    return result.insertId
+  })
+  return findWorkById(id)
+}
+
+/** El enlace (slug) no cambia aunque cambie el título: puede estar compartido. */
+export async function updateWorkRow(id, data) {
+  await inTransaction(async (conn) => {
+    await conn.query('UPDATE public_works SET ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?', [toRow(data), id])
+    await saveLinks(conn, id, data)
+  })
+  return findWorkById(id)
+}
+
+export async function setWorkVisible(id, visible) {
+  await pool.query('UPDATE public_works SET is_visible = ? WHERE id = ?', [visible, id])
+  return findWorkById(id)
+}
+
+export async function deleteWorkRow(id) {
+  await ensureWorksTables()
+  const [result] = await pool.query('DELETE FROM public_works WHERE id = ?', [id])
+  return result.affectedRows > 0
+}
+
+/** El avance de la obra es siempre el del parte más nuevo que tenga porcentaje. */
+async function afterUpdates(conn, workId, status) {
+  const [[last]] = await conn.query(
+    `SELECT progress FROM public_work_updates WHERE work_id = ? AND progress IS NOT NULL
+     ORDER BY occurred_at DESC, id DESC LIMIT 1`,
+    [workId],
+  )
+  await conn.query('UPDATE public_works SET progress = ?, status = COALESCE(?, status), updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?', [
+    last?.progress ?? null,
+    status || null,
+    workId,
+  ])
+}
+
+/** Agrega un parte de avance o corrige uno (con `updateId`). */
+export async function saveWorkUpdate(workId, updateId, data) {
+  const found = await inTransaction(async (conn) => {
+    const row = {
+      occurred_at: data.occurredAt,
+      progress: data.progress,
+      note: data.note || null,
+      photos_json: JSON.stringify(data.photos),
+    }
+    if (updateId) {
+      const [result] = await conn.query('UPDATE public_work_updates SET ? WHERE id = ? AND work_id = ?', [row, updateId, workId])
+      if (!result.affectedRows) return false
+    } else {
+      await conn.query('INSERT INTO public_work_updates SET ?', [{ ...row, work_id: workId }])
+    }
+    await afterUpdates(conn, workId, data.status)
+    return true
+  })
+  return found ? findWorkById(workId) : null
+}
+
+export async function deleteWorkUpdate(workId, updateId) {
+  const found = await inTransaction(async (conn) => {
+    const [result] = await conn.query('DELETE FROM public_work_updates WHERE id = ? AND work_id = ?', [updateId, workId])
+    if (result.affectedRows) await afterUpdates(conn, workId)
+    return result.affectedRows > 0
+  })
+  return found ? findWorkById(workId) : null
 }

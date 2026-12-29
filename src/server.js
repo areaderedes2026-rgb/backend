@@ -12,7 +12,7 @@ import { ensureNeighborhoodsTable } from './models/neighborhoods.model.js'
 import { ensureCategoryTaxonomyColumns } from './models/category.model.js'
 import { ensureNewsTagsTable } from './models/newsTag.model.js'
 import { ensureNewsStoryTables } from './models/newsStory.model.js'
-import { ensureWorksTables, seedDraftWorks } from './models/works.model.js'
+import { ensureWorksTables } from './models/works.model.js'
 import { ensureMapPlacesTables, seedMapPlaces } from './models/mapPlaces.model.js'
 import { ensureEventSchema } from './models/event.model.js'
 import { ensureTourismGuideTable } from './models/tourismGuide.model.js'
@@ -77,7 +77,6 @@ async function bootstrap() {
 
   try {
     await ensureWorksTables()
-    await seedDraftWorks()
     console.log('Esquema public_works: OK')
   } catch (err) {
     console.error('No se pudo asegurar public_works:', err?.message || err)
