@@ -1,5 +1,29 @@
 import { pool } from '../config/db.js'
 
+let axesColumn = null
+
+/** Los ejes estaban escritos en el sitio: la primera vez que se guarda se crea la columna si falta. */
+function ensureAxesColumn() {
+  axesColumn ||= pool
+    .query("SHOW COLUMNS FROM intendencia_content LIKE 'axes_json'")
+    .then(([rows]) => rows.length || pool.query('ALTER TABLE intendencia_content ADD COLUMN axes_json LONGTEXT NULL'))
+    .catch((error) => {
+      axesColumn = null
+      if (error.code !== 'ER_DUP_FIELDNAME') throw error
+    })
+  return axesColumn
+}
+
+/** `null`: nunca se cargaron y el sitio muestra los de siempre. */
+function parseAxes(value) {
+  try {
+    const axes = typeof value === 'string' ? JSON.parse(value) : value
+    return Array.isArray(axes) ? axes : null
+  } catch {
+    return null
+  }
+}
+
 function toBoolFlag(value, fallback = true) {
   if (value === undefined || value === null) return fallback
   if (typeof value === 'boolean') return value
@@ -35,6 +59,7 @@ function mapIntendenciaRow(row) {
     showOfficeHours: toBoolFlag(row.show_office_hours),
     showContactNote: toBoolFlag(row.show_contact_note),
     showManagementAxes: toBoolFlag(row.show_management_axes),
+    axes: parseAxes(row.axes_json),
     updatedAt: row.updated_at || null,
   }
 }
@@ -47,6 +72,7 @@ export async function getIntendenciaContentRow() {
 }
 
 export async function upsertIntendenciaContentRow(payload) {
+  await ensureAxesColumn()
   await pool.query(
     `INSERT INTO intendencia_content (
       id,
@@ -69,8 +95,9 @@ export async function upsertIntendenciaContentRow(payload) {
       show_contact_phone,
       show_office_hours,
       show_contact_note,
-      show_management_axes
-    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      show_management_axes,
+      axes_json
+    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       hero_eyebrow = VALUES(hero_eyebrow),
       hero_title = VALUES(hero_title),
@@ -92,6 +119,7 @@ export async function upsertIntendenciaContentRow(payload) {
       show_office_hours = VALUES(show_office_hours),
       show_contact_note = VALUES(show_contact_note),
       show_management_axes = VALUES(show_management_axes),
+      axes_json = VALUES(axes_json),
       updated_at = CURRENT_TIMESTAMP(3)`,
     [
       payload.heroEyebrow,
@@ -114,6 +142,7 @@ export async function upsertIntendenciaContentRow(payload) {
       payload.showOfficeHours ? 1 : 0,
       payload.showContactNote ? 1 : 0,
       payload.showManagementAxes ? 1 : 0,
+      payload.axes ? JSON.stringify(payload.axes) : null,
     ],
   )
   return getIntendenciaContentRow()

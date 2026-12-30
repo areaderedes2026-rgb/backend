@@ -37,7 +37,16 @@ function cleanBool(value, fallback = true) {
   return Boolean(value)
 }
 
-function sanitizePayload(payload) {
+/** Sin `axes` en el pedido (un panel viejo todavía abierto), se conservan los guardados. */
+function sanitizeAxes(input, saved) {
+  if (!Array.isArray(input)) return saved ?? null
+  return input
+    .map((item) => cleanString(item, 200))
+    .filter(Boolean)
+    .slice(0, 12)
+}
+
+function sanitizePayload(payload, current) {
   return {
     heroEyebrow: cleanString(payload?.heroEyebrow, 120),
     heroTitle: cleanString(payload?.heroTitle, 180),
@@ -59,6 +68,7 @@ function sanitizePayload(payload) {
     showOfficeHours: cleanBool(payload?.showOfficeHours, true),
     showContactNote: cleanBool(payload?.showContactNote, true),
     showManagementAxes: cleanBool(payload?.showManagementAxes, true),
+    axes: sanitizeAxes(payload?.axes, current?.axes),
   }
 }
 
@@ -74,6 +84,6 @@ export async function saveIntendenciaContent(payload) {
     'contenido de intendencia',
     Boolean(payload?.forceOverwrite),
   )
-  const data = sanitizePayload(payload)
+  const data = sanitizePayload(payload, current)
   return upsertIntendenciaContentRow(data)
 }
