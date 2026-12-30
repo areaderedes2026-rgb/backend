@@ -7,6 +7,8 @@ import {
   postArea,
   putArea,
   deleteArea,
+  listAreaTopics,
+  putAreaOrder,
 } from '../controllers/area.controller.js'
 import {
   getAreaProfileBySlug,
@@ -40,6 +42,8 @@ const officeSlugValidator = [
 ]
 
 router.get('/', listAreas)
+router.get('/topics', listAreaTopics)
+router.put('/order', authenticate, requireStaff, putAreaOrder)
 router.get('/profile-services/mine', authenticate, getMyAreaProfileServices)
 router.get('/admin/list', authenticate, requireStaff, listAreasAdmin)
 router.get('/page-content', getAreasPageContentCtrl)
@@ -178,6 +182,7 @@ router.post(
     body('description').trim().notEmpty(),
     body('slug').optional({ checkFalsy: true }).trim().isLength({ max: 90 }),
     body('coverImage').optional({ checkFalsy: true }).trim().isLength({ max: 2048 }),
+    body('iconKey').optional({ checkFalsy: true }).trim().isLength({ max: 40 }),
     body('sortOrder').optional().isInt({ min: 0 }),
     validate,
   ],
@@ -194,6 +199,7 @@ router.put(
     body('description').optional().trim().notEmpty(),
     body('slug').optional({ checkFalsy: true }).trim().isLength({ max: 90 }),
     body('coverImage').optional({ checkFalsy: true }).trim().isLength({ max: 2048 }),
+    body('iconKey').optional({ checkFalsy: true }).trim().isLength({ max: 40 }),
     body('sortOrder').optional().isInt({ min: 0 }),
     body('isActive').optional().isBoolean(),
     validate,

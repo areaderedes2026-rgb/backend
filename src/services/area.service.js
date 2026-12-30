@@ -6,6 +6,8 @@ import {
   createAreaRow,
   updateAreaRow,
   deleteAreaRow,
+  listAreaContents,
+  saveAreaOrder,
 } from '../models/area.model.js'
 import { deleteAreaProfileBySlug } from '../models/areaProfile.model.js'
 import { slugify } from '../utils/slugify.js'
@@ -20,6 +22,7 @@ function mapAreaRow(row) {
     title: row.title,
     description: row.description,
     coverImage: row.cover_image_url || '',
+    iconKey: row.icon_key || '',
     sortOrder: Number(row.sort_order) || 0,
     isActive: Boolean(row.is_active),
     createdAt: row.created_at,
@@ -45,6 +48,49 @@ function sanitizeUrl(value) {
   if (!v) return ''
   if (v.startsWith('http://') || v.startsWith('https://')) return v.slice(0, 2048)
   throw new AppError('La URL de portada debe iniciar con http:// o https://', 400)
+}
+
+const cleanIconKey = (value) => (/^[a-zA-Z0-9]{1,40}$/.test(String(value || '')) ? String(value) : '')
+
+function readJson(value, empty) {
+  if (value == null) return empty
+  if (typeof value !== 'string') return value
+  try {
+    return JSON.parse(value) ?? empty
+  } catch {
+    return empty
+  }
+}
+
+const names = (items, key) => (Array.isArray(items) ? items : []).map((item) => ({ id: String(item?.id || ''), name: String(item?.[key] || '').trim() })).filter((item) => item.name)
+
+/** Ficha de muestra que quedó guardada en algún área: no es un servicio. */
+const SAMPLE_SERVICE = /^\s*Próximamente publicaremos el detalle/
+
+export async function getAreaTopics() {
+  const { profiles, offices } = await listAreaContents()
+  const topics = new Map()
+  const of = (slug) => {
+    if (!topics.has(slug)) topics.set(slug, { slug, services: [], procedures: [], schools: [], offices: [] })
+    return topics.get(slug)
+  }
+  for (const row of profiles) {
+    const procedures = readJson(row.tramites_json, {})
+    Object.assign(of(row.slug), {
+      services: names(readJson(row.services_json, []).filter((item) => !SAMPLE_SERVICE.test(item?.description)), 'title'),
+      procedures: procedures.enabled ? names(procedures.items, 'name') : [],
+      schools: names(readJson(row.schools_json, {}).items, 'name'),
+    })
+  }
+  for (const row of offices) of(row.area_slug).offices.push({ id: row.office_slug, name: row.name })
+  return [...topics.values()]
+}
+
+export async function sortAreas(ids) {
+  const known = new Set((await listAreas({ includeInactive: true })).map((row) => Number(row.id)))
+  const list = [...new Set((Array.isArray(ids) ? ids : []).map(Number))].filter((id) => known.has(id))
+  if (!list.length) throw new AppError('Falta el orden de las áreas.', 400)
+  await saveAreaOrder(list)
 }
 
 export async function getPublicAreasList() {
@@ -84,8 +130,9 @@ export async function createAreaRecord(payload) {
     title,
     description,
     coverImageUrl,
+    iconKey: cleanIconKey(payload?.iconKey),
     sortOrder,
-    isActive: true,
+    isActive: payload?.isActive !== false,
   })
   return mapAreaRow(row)
 }
@@ -127,6 +174,10 @@ export async function updateAreaRecord(id, payload) {
 
   if (payload?.coverImage !== undefined) {
     data.coverImageUrl = sanitizeUrl(payload.coverImage)
+  }
+
+  if (payload?.iconKey !== undefined) {
+    data.iconKey = cleanIconKey(payload.iconKey)
   }
 
   if (payload?.sortOrder !== undefined) {
